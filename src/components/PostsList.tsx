@@ -10,7 +10,6 @@ import { useToast } from "@/hooks/use-toast";
 import { Trash2, MessageCircle, Search, Bookmark, Share2, SlidersHorizontal, PackageOpen, CalendarDays, Gavel, Store, ArrowUpDown } from "lucide-react";
 import { VerifiedBadge } from "@/components/VerifiedBadge";
 import { PremiumBadge } from "@/components/PremiumBadge";
-import { AnimatedUsername } from "@/components/AnimatedUsername";
 import { playSound } from "@/lib/sounds";
 
 interface Post {
