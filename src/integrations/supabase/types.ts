@@ -21,6 +21,7 @@ export type Database = {
           id: string
           post_id: string
         }
+        ComputedFields: never
         Insert: {
           bid_amount: number
           created_at?: string
@@ -55,6 +56,7 @@ export type Database = {
           title: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           author_code: string
           author_name: string
@@ -88,6 +90,7 @@ export type Database = {
           user_code: string
           user_name: string
         }
+        ComputedFields: never
         Insert: {
           content: string
           created_at?: string
@@ -125,6 +128,7 @@ export type Database = {
           user_code: string | null
           violation_reason: string
         }
+        ComputedFields: never
         Insert: {
           content_type: string
           created_at?: string | null
@@ -153,6 +157,7 @@ export type Database = {
           user_code: string
           user_skin_id: string
         }
+        ComputedFields: never
         Insert: {
           updated_at?: string
           user_code: string
@@ -189,6 +194,7 @@ export type Database = {
           user_code: string
           user_name: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           game_key: string
@@ -221,6 +227,7 @@ export type Database = {
           user_code: string
           user_name: string
         }
+        ComputedFields: never
         Insert: {
           converted_arcade?: number
           converted_crypto?: number
@@ -266,6 +273,7 @@ export type Database = {
           posting_mode: string
           price: string
         }
+        ComputedFields: never
         Insert: {
           auction_active?: boolean | null
           comments?: Json | null
@@ -308,6 +316,7 @@ export type Database = {
           month_year: string
           user_code: string
         }
+        ComputedFields: never
         Insert: {
           chat_id: string
           id?: string
@@ -343,6 +352,7 @@ export type Database = {
           user2_code: string
           user2_name: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -375,6 +385,7 @@ export type Database = {
           sender_code: string
           sender_name: string
         }
+        ComputedFields: never
         Insert: {
           chat_id: string
           content: string
@@ -413,6 +424,7 @@ export type Database = {
           request_count: number | null
           window_start: string | null
         }
+        ComputedFields: never
         Insert: {
           action_type: string
           blocked_until?: string | null
@@ -441,6 +453,7 @@ export type Database = {
           id: string
           school_name: string
         }
+        ComputedFields: never
         Insert: {
           code_hash: string
           code_salt: string
@@ -466,6 +479,7 @@ export type Database = {
           id: string
           image_url: string | null
         }
+        ComputedFields: never
         Insert: {
           author_code: string
           author_name: string
@@ -495,6 +509,7 @@ export type Database = {
           user_agent: string | null
           user_code: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           details?: Json | null
@@ -528,6 +543,7 @@ export type Database = {
           updated_at: string
           user_skin_id: string
         }
+        ComputedFields: never
         Insert: {
           comment?: string
           created_at?: string
@@ -568,6 +584,7 @@ export type Database = {
           seller_code: string | null
           skin_id: number
         }
+        ComputedFields: never
         Insert: {
           buyer_code: string
           created_at?: string
@@ -597,6 +614,7 @@ export type Database = {
           price: number
           tier: number
         }
+        ComputedFields: never
         Insert: {
           available_until?: string | null
           category?: string
@@ -625,6 +643,7 @@ export type Database = {
           transaction_id: string | null
           user_code: string
         }
+        ComputedFields: never
         Insert: {
           expires_at: string
           id?: string
@@ -661,6 +680,7 @@ export type Database = {
           updated_at: string
           user_code: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url: string
           created_at?: string
@@ -685,6 +705,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_code: string
         }
+        ComputedFields: never
         Insert: {
           granted_at?: string | null
           granted_by?: string | null
@@ -716,6 +737,7 @@ export type Database = {
           owner_code: string
           skin_id: number
         }
+        ComputedFields: never
         Insert: {
           acquired_at?: string
           id?: string
@@ -755,6 +777,7 @@ export type Database = {
           updated_at: string
           user_code: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           current_streak?: number
@@ -795,6 +818,7 @@ export type Database = {
           policy_accepted: boolean | null
           role: string | null
         }
+        ComputedFields: never
         Insert: {
           code: string
           created_at?: string | null
@@ -837,7 +861,10 @@ export type Database = {
         }
         Returns: boolean
       }
-      expire_old_subscriptions: { Args: never; Returns: undefined }
+      expire_old_subscriptions: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
@@ -854,7 +881,10 @@ export type Database = {
         }
         Returns: string
       }
-      reset_monthly_photo_counts: { Args: never; Returns: undefined }
+      reset_monthly_photo_counts: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
       shop_balance: { Args: { _user_code: string }; Returns: string }
       shop_buy_catalog: {
         Args: { _skin_id: number; _user_code: string }
@@ -904,7 +934,7 @@ export type Database = {
           skin_id: number
         }[]
       }
-      shop_server_now: { Args: never; Returns: string }
+      shop_server_now: { Args: Record<PropertyKey, never>; Returns: string }
       shop_user_skins: {
         Args: { _user_id: string }
         Returns: {
@@ -912,7 +942,7 @@ export type Database = {
         }[]
       }
       shop_users: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           equipped_skin_id: number
           skin_count: number
