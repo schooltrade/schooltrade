@@ -76,7 +76,7 @@ var list_school_news_default = defineTool3({
       process.env.SUPABASE_URL,
       process.env.SUPABASE_PUBLISHABLE_KEY ?? process.env.SUPABASE_ANON_KEY
     );
-    const { data, error } = await supabase.from("school_news").select("id, author_name, title, content, is_official, created_at").eq("is_public", true).order("created_at", { ascending: false }).limit(limit);
+    const { data, error } = await supabase.from("school_news").select("id, author_name, content, image_url, created_at").order("created_at", { ascending: false }).limit(limit);
     if (error) return { content: [{ type: "text", text: error.message }], isError: true };
     return {
       content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
@@ -102,7 +102,7 @@ var list_books_default = defineTool4({
       process.env.SUPABASE_URL,
       process.env.SUPABASE_PUBLISHABLE_KEY ?? process.env.SUPABASE_ANON_KEY
     );
-    const { data, error } = await supabase.from("books").select("*").order("created_at", { ascending: false }).limit(limit);
+    const { data, error } = await supabase.from("books").select("id, author_name, title, content, is_official, created_at").eq("is_public", true).order("created_at", { ascending: false }).limit(limit);
     if (error) return { content: [{ type: "text", text: error.message }], isError: true };
     return {
       content: [{ type: "text", text: JSON.stringify(data, null, 2) }],

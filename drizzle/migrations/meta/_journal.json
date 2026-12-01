@@ -8,6 +8,13 @@
       "when": 1796156146678,
       "tag": "0000_lock_private_chat_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796156262004,
+      "tag": "0001_lock_roles_and_rate_limits",
+      "breakpoints": true
     }
   ]
 }

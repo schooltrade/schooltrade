@@ -18,8 +18,7 @@ export default defineTool({
     );
     const { data, error } = await supabase
       .from("school_news")
-      .select("id, author_name, title, content, is_official, created_at")
-      .eq("is_public", true)
+      .select("id, author_name, content, image_url, created_at")
       .order("created_at", { ascending: false })
       .limit(limit);
     if (error) return { content: [{ type: "text", text: error.message }], isError: true };

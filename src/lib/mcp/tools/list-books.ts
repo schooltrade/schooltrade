@@ -18,7 +18,8 @@ export default defineTool({
     );
     const { data, error } = await supabase
       .from("books")
-      .select("*")
+      .select("id, author_name, title, content, is_official, created_at")
+      .eq("is_public", true)
       .order("created_at", { ascending: false })
       .limit(limit);
     if (error) return { content: [{ type: "text", text: error.message }], isError: true };
