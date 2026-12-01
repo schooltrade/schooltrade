@@ -15,6 +15,20 @@
       "when": 1796156262004,
       "tag": "0001_lock_roles_and_rate_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796156459490,
+      "tag": "0002_chat_groups",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796156477274,
+      "tag": "0003_chat_photos_policies",
+      "breakpoints": true
     }
   ]
 }

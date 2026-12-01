@@ -1,6 +1,7 @@
 # Schooltrade major update
 
 ## November 5 scope
+- [ ] Dec 1: WhatsApp-style chat look, groups, stickers and photo sending (user accepted photos are not truly private until secure sign-in).
 - [x] Upgrade existing messenger layout, conversation/message search, multiline composer and mobile back navigation; timeline ordering/deduplication verified with 11 tests and desktop/mobile UI fixtures, not real-user sending.
 - [ ] Persist participant-only conversation hiding with confirmation (blocked: trusted account binding).
 - [ ] Add backend-authorized groups, private image uploads and original stickers (blocked: trusted account binding).

@@ -81,6 +81,106 @@ export type Database = {
         }
         Relationships: []
       }
+      chat_group_members: {
+        Row: {
+          group_id: string
+          id: string
+          is_admin: boolean
+          joined_at: string
+          user_code: string
+          user_name: string
+        }
+        ComputedFields: never
+        Insert: {
+          group_id: string
+          id?: string
+          is_admin?: boolean
+          joined_at?: string
+          user_code: string
+          user_name: string
+        }
+        Update: {
+          group_id?: string
+          id?: string
+          is_admin?: boolean
+          joined_at?: string
+          user_code?: string
+          user_name?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "chat_group_members_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "chat_groups"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      chat_group_messages: {
+        Row: {
+          content: string
+          created_at: string
+          group_id: string
+          id: string
+          sender_code: string
+          sender_name: string
+        }
+        ComputedFields: never
+        Insert: {
+          content: string
+          created_at?: string
+          group_id: string
+          id?: string
+          sender_code: string
+          sender_name: string
+        }
+        Update: {
+          content?: string
+          created_at?: string
+          group_id?: string
+          id?: string
+          sender_code?: string
+          sender_name?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "chat_group_messages_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "chat_groups"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      chat_groups: {
+        Row: {
+          avatar_emoji: string
+          created_at: string
+          created_by_code: string
+          id: string
+          last_message_at: string
+          name: string
+        }
+        ComputedFields: never
+        Insert: {
+          avatar_emoji?: string
+          created_at?: string
+          created_by_code: string
+          id?: string
+          last_message_at?: string
+          name: string
+        }
+        Update: {
+          avatar_emoji?: string
+          created_at?: string
+          created_by_code?: string
+          id?: string
+          last_message_at?: string
+          name?: string
+        }
+        Relationships: []
+      }
       comments: {
         Row: {
           content: string
@@ -848,6 +948,23 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      _group_member: {
+        Args: { _code: string; _group: string }
+        Returns: {
+          group_id: string
+          id: string
+          is_admin: boolean
+          joined_at: string
+          user_code: string
+          user_name: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "chat_group_members"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       _shop_debit: {
         Args: { _amount: number; _code: string }
         Returns: undefined
@@ -863,6 +980,75 @@ export type Database = {
       }
       expire_old_subscriptions: {
         Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
+      group_add_members: {
+        Args: { _code: string; _group: string; _members: string[] }
+        Returns: undefined
+      }
+      group_create: {
+        Args: {
+          _code: string
+          _emoji: string
+          _members: string[]
+          _name: string
+        }
+        Returns: string
+      }
+      group_leave: {
+        Args: { _code: string; _group: string }
+        Returns: undefined
+      }
+      group_list: {
+        Args: { _code: string }
+        Returns: {
+          avatar_emoji: string
+          created_at: string
+          group_id: string
+          is_admin: boolean
+          last_message_at: string
+          member_count: number
+          name: string
+        }[]
+      }
+      group_members: {
+        Args: { _code: string; _group: string }
+        Returns: {
+          is_admin: boolean
+          is_me: boolean
+          member_id: string
+          user_name: string
+        }[]
+      }
+      group_messages: {
+        Args: { _code: string; _group: string }
+        Returns: {
+          content: string
+          created_at: string
+          id: string
+          is_mine: boolean
+          sender_name: string
+        }[]
+      }
+      group_remove_member: {
+        Args: { _code: string; _group: string; _member: string }
+        Returns: undefined
+      }
+      group_send: {
+        Args: { _code: string; _content: string; _group: string }
+        Returns: undefined
+      }
+      group_set_admin: {
+        Args: {
+          _admin: boolean
+          _code: string
+          _group: string
+          _member: string
+        }
+        Returns: undefined
+      }
+      group_update: {
+        Args: { _code: string; _emoji: string; _group: string; _name: string }
         Returns: undefined
       }
       has_role: {
