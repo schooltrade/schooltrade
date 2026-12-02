@@ -1,8 +1,10 @@
 import { participantChats } from "@/lib/chatAccess";
 import { filterContent } from "@/lib/security";
-import { MessengerPanels } from "@/components/MessengerPanels";
+import { MessengerPanels, type Conversation, type MessengerMessage } from "@/components/MessengerPanels";
+import { CreateGroupDialog, GroupInfoDialog, type GroupMember, type PickUser } from "@/components/GroupDialogs";
 import { mergeTimeline } from "@/lib/messengerState";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { PHOTO_TYPES, imageContent, photoProblem, previewText, stickerContent } from "@/lib/chatContent";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,436 +12,359 @@ import { useToast } from "@/hooks/use-toast";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { AnimatedUsername } from "./AnimatedUsername";
 import { PremiumBadge } from "./PremiumBadge";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 interface Chat {
-  id: string;
-  user1_code: string;
-  user2_code: string;
-  user1_name: string;
-  user2_name: string;
-  last_message_at: string;
-  created_at: string;
+  id: string; user1_code: string; user2_code: string; user1_name: string; user2_name: string;
+  last_message_at: string; created_at: string;
 }
+interface DmMessage { id: string; chat_id?: string; sender_code: string; sender_name: string; content: string; created_at: string }
+interface Group { group_id: string; name: string; avatar_emoji: string; last_message_at: string; created_at: string; is_admin: boolean; member_count: number }
+interface User { code: string; name: string; is_premium: boolean }
+interface PrivateChatsProps { userCode: string; userName: string }
 
-interface Message {
-  id: string;
-  sender_code: string;
-  sender_name: string;
-  content: string;
-  created_at: string;
-}
-
-interface User {
-  code: string;
-  name: string;
-  is_premium: boolean;
-}
-
-interface PrivateChatsProps {
-  userCode: string;
-  userName: string;
-}
-
-interface UnreadCount {
-  [chatId: string]: number;
-}
-
-// Notification sound (phone ringing style)
 const playNotificationSound = () => {
   try {
-    const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
-    
-    // Create a phone ring-like sound
-    const oscillator = audioContext.createOscillator();
-    const gainNode = audioContext.createGain();
-    
-    oscillator.connect(gainNode);
-    gainNode.connect(audioContext.destination);
-    
-    oscillator.frequency.setValueAtTime(800, audioContext.currentTime);
-    oscillator.frequency.setValueAtTime(600, audioContext.currentTime + 0.1);
-    oscillator.frequency.setValueAtTime(800, audioContext.currentTime + 0.2);
-    
-    gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
-    gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.5);
-    
-    oscillator.start(audioContext.currentTime);
-    oscillator.stop(audioContext.currentTime + 0.5);
-  } catch (error) {
-    console.error("Audio notification error:", error);
+    const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+    const osc = ctx.createOscillator(); const gain = ctx.createGain();
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.setValueAtTime(660, ctx.currentTime + 0.08);
+    gain.gain.setValueAtTime(0.18, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
+    osc.start(ctx.currentTime); osc.stop(ctx.currentTime + 0.3);
+  } catch { /* sound is optional */ }
+};
+const showBrowserNotification = (sender: string, content: string) => {
+  if ("Notification" in window && Notification.permission === "granted") {
+    new Notification(`יש הודעה חדשה ב-SchoolTrade מאת ${sender}`, { body: previewText(content).substring(0, 100), icon: "/favicon.png", tag: "schooltrade-message" });
   }
 };
-
-// Show browser notification
-const showBrowserNotification = (senderName: string, content: string) => {
-  if ('Notification' in window && Notification.permission === 'granted') {
-    new Notification(`יש הודעה חדשה ב-SchoolTrade מאת ${senderName}`, {
-      body: content.substring(0, 100),
-      icon: '/favicon.png',
-      tag: 'schooltrade-message',
-    });
-  }
-};
-
-// Request notification permission
-const requestNotificationPermission = async () => {
-  if ('Notification' in window && Notification.permission === 'default') {
-    await Notification.requestPermission();
-  }
-};
+const dmKey = (id: string) => `dm:${id}`;
+const groupKey = (id: string) => `group:${id}`;
+const photoCache = new Map<string, { url: string; expires: number }>();
 
 export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
-  const [chats, setChats] = useState<Chat[]>([]);
-  const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [newMessage, setNewMessage] = useState("");
-  const [sending, setSending] = useState(false);
-  const sendingRef = useRef(false);
-  const [showUserSelection, setShowUserSelection] = useState(false);
-  const [availableUsers, setAvailableUsers] = useState<User[]>([]);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [unreadCounts, setUnreadCounts] = useState<UnreadCount>({});
-  const [lastReadTimes, setLastReadTimes] = useState<{ [chatId: string]: string }>({});
-  const [soundEnabled, setSoundEnabled] = useState(true);
   const { toast } = useToast();
+  const [chats, setChats] = useState<Chat[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [messages, setMessages] = useState<MessengerMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [connected, setConnected] = useState(true);
-  const activeChatRef = useRef<string | null>(null);
-  const messageRequestRef = useRef(0);
+  const [unread, setUnread] = useState<Record<string, number>>({});
+  const [lastRead, setLastRead] = useState<Record<string, string>>({});
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [users, setUsers] = useState<User[]>([]);
+  const [showNewChat, setShowNewChat] = useState(false);
+  const [showNewGroup, setShowNewGroup] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
+  const [members, setMembers] = useState<GroupMember[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
+  const sendingRef = useRef(false);
+  const activeRef = useRef<string | null>(null);
+  const requestRef = useRef(0);
+  const groupChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const prefsRef = useRef({ soundEnabled, lastRead });
+  prefsRef.current = { soundEnabled, lastRead };
 
-  const currentMonth = new Date().toISOString().slice(0, 7);
+  const rpc = supabase.rpc.bind(supabase) as unknown as (fn: string, args: Record<string, unknown>) => Promise<{ data: any; error: { message: string } | null }>;
+  const fail = (title: string, error?: { message?: string } | null) => toast({ title, description: error?.message, variant: "destructive" });
 
-  // Request notification permission on mount
+  useEffect(() => { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission(); }, []);
   useEffect(() => {
-    requestNotificationPermission();
-  }, []);
-
-  // Load last read times from localStorage
-  useEffect(() => {
-    const saved = localStorage.getItem(`chat-read-times-${userCode}`);
-    if (saved) {
-      try {
-        setLastReadTimes(JSON.parse(saved));
-      } catch (e) {
-        console.error("Error loading last read times:", e);
-      }
-    }
-    
-    const soundPref = localStorage.getItem(`chat-sound-${userCode}`);
-    if (soundPref !== null) {
-      setSoundEnabled(soundPref === 'true');
-    }
+    try { setLastRead(JSON.parse(localStorage.getItem(`chat-read-times-${userCode}`) || "{}")); } catch { setLastRead({}); }
+    const pref = localStorage.getItem(`chat-sound-${userCode}`);
+    if (pref !== null) setSoundEnabled(pref === "true");
   }, [userCode]);
 
-  // Save last read times to localStorage
-  const saveLastReadTime = useCallback((chatId: string) => {
-    const newTimes = { ...lastReadTimes, [chatId]: new Date().toISOString() };
-    setLastReadTimes(newTimes);
-    localStorage.setItem(`chat-read-times-${userCode}`, JSON.stringify(newTimes));
-  }, [lastReadTimes, userCode]);
-
-  // Toggle sound
-  const toggleSound = () => {
-    const newValue = !soundEnabled;
-    setSoundEnabled(newValue);
-    localStorage.setItem(`chat-sound-${userCode}`, String(newValue));
-  };
-
-  // Calculate unread messages for each chat
-  const calculateUnreadCounts = useCallback(async (chatList: Chat[]) => {
-    const counts: UnreadCount = {};
-    
-    for (const chat of chatList) {
-      const lastRead = lastReadTimes[chat.id] || chat.created_at;
-      
-      try {
-        const { count, error } = await supabase
-          .from("private_messages")
-          .select("*", { count: "exact", head: true })
-          .eq("chat_id", chat.id)
-          .neq("sender_code", userCode)
-          .gt("created_at", lastRead);
-        
-        if (!error && count) {
-          counts[chat.id] = count;
-        } else {
-          counts[chat.id] = 0;
-        }
-      } catch (e) {
-        console.error("Error calculating unread:", e);
-        counts[chat.id] = 0;
-      }
-    }
-    
-    setUnreadCounts(counts);
-  }, [lastReadTimes, userCode]);
-
-
-  useEffect(() => {
-    loadChats();
+  const markRead = useCallback((key: string) => {
+    setLastRead(prev => {
+      // Legacy DM read times were stored by bare chat id; keep that format for DMs.
+      const storeKey = key.startsWith("dm:") ? key.slice(3) : key;
+      const next = { ...prev, [storeKey]: new Date().toISOString() };
+      localStorage.setItem(`chat-read-times-${userCode}`, JSON.stringify(next));
+      return next;
+    });
+    setUnread(prev => ({ ...prev, [key]: 0 }));
   }, [userCode]);
 
+  const loadChats = useCallback(async () => {
+    const { data, error } = await supabase.from("private_chats").select("*").eq("is_active", true)
+      .or(`user1_code.eq.${userCode},user2_code.eq.${userCode}`).order("last_message_at", { ascending: false });
+    if (error) { fail("שגיאה בטעינת צ׳אטים"); return; }
+    setChats(participantChats((data || []) as Chat[], userCode));
+  }, [userCode]);
+
+  const loadGroups = useCallback(async () => {
+    const { data, error } = await rpc("group_list", { _code: userCode });
+    if (!error) setGroups((data || []) as Group[]);
+  }, [userCode]);
+
+  useEffect(() => { loadChats(); loadGroups(); }, [loadChats, loadGroups]);
+  useEffect(() => { const t = window.setInterval(loadGroups, 15000); return () => window.clearInterval(t); }, [loadGroups]);
+
+  // Unread counts for private chats (exact) and groups (new activity since last read).
   useEffect(() => {
-    if (chats.length > 0) {
-      calculateUnreadCounts(chats);
-    }
-  }, [chats, lastReadTimes, calculateUnreadCounts]);
-
-  useEffect(() => {
-    activeChatRef.current = selectedChat?.id || null;
-    setMessages([]);
-    if (selectedChat) {
-      loadMessages(selectedChat.id);
-      // Mark as read when selecting a chat
-      saveLastReadTime(selectedChat.id);
-      setUnreadCounts(prev => ({ ...prev, [selectedChat.id]: 0 }));
-    }
-  }, [selectedChat]);
-
-  // Real-time subscription for new messages
-  useEffect(() => {
-    if (chats.length === 0) return;
-
-    const chatIds = chats.map(c => c.id);
-    
-    const channel = supabase
-      .channel(`private-messages-${crypto.randomUUID()}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "private_messages",
-        },
-        (payload) => {
-          const newMsg = payload.new as Message & { chat_id: string };
-          
-          if (chatIds.includes(newMsg.chat_id)) {
-            setChats(prev => prev.map(chat => chat.id === newMsg.chat_id ? { ...chat, last_message_at: newMsg.created_at } : chat).sort((a, b) => (b.last_message_at || b.created_at).localeCompare(a.last_message_at || a.created_at)));
-            if (activeChatRef.current === newMsg.chat_id) {
-              setMessages(prev => mergeTimeline(prev, [newMsg]));
-            }
-          }
-          // Notifications are only for incoming messages.
-          if (chatIds.includes(newMsg.chat_id) && newMsg.sender_code !== userCode) {
-            // Play notification sound
-            if (soundEnabled) {
-              playNotificationSound();
-            }
-            
-            // Update unread count if not in selected chat
-            if (!selectedChat || selectedChat.id !== newMsg.chat_id) {
-              setUnreadCounts(prev => ({
-                ...prev,
-                [newMsg.chat_id]: (prev[newMsg.chat_id] || 0) + 1,
-              }));
-              
-              // Show toast notification (WhatsApp style)
-              toast({
-                title: `📱 יש הודעה חדשה ב-SchoolTrade`,
-                description: `מאת ${newMsg.sender_name}: ${newMsg.content.substring(0, 50)}${newMsg.content.length > 50 ? "..." : ""}`,
-              });
-              
-              // Show browser notification
-              showBrowserNotification(newMsg.sender_name, newMsg.content);
-            } else {
-              // If in selected chat, add message and mark as read
-              setMessages(prev => mergeTimeline(prev, [newMsg]));
-              saveLastReadTime(newMsg.chat_id);
-            }
-          }
-        }
-      )
-      .subscribe(status => setConnected(status === "SUBSCRIBED"));
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [chats, selectedChat, userCode, toast, saveLastReadTime, soundEnabled]);
-
-  const loadChats = async () => {
-    try {
-      const { data, error } = await supabase
-        .from("private_chats")
-        .select("*")
-        .eq("is_active", true)
-        .or(`user1_code.eq.${userCode},user2_code.eq.${userCode}`)
-        .order("last_message_at", { ascending: false });
-
-      if (error) {
-        console.error("Error loading chats:", error);
-        toast({ title: "שגיאה בטעינת צ'אטים", variant: "destructive" });
-        return;
+    let live = true;
+    (async () => {
+      const counts: Record<string, number> = {};
+      for (const chat of chats) {
+        const since = lastRead[chat.id] || chat.created_at;
+        const { count } = await supabase.from("private_messages").select("id", { count: "exact", head: true })
+          .eq("chat_id", chat.id).neq("sender_code", userCode).gt("created_at", since);
+        counts[dmKey(chat.id)] = count || 0;
       }
-
-      setChats(participantChats(data || [], userCode));
-    } catch (e) {
-      console.error("Error in loadChats:", e);
-    }
-  };
-
-  const loadAvailableUsers = async () => {
-    try {
-      const { data, error } = await supabase
-        .from("users")
-        .select("code, name, is_premium")
-        .neq("code", userCode)
-        .order("name");
-
-      if (error) {
-        console.error("Error loading users:", error);
-        return;
+      for (const g of groups) {
+        const since = lastRead[groupKey(g.group_id)] || g.created_at;
+        counts[groupKey(g.group_id)] = new Date(g.last_message_at) > new Date(since) ? 1 : 0;
       }
+      if (live) setUnread(prev => {
+        const next = { ...counts };
+        if (activeRef.current) next[activeRef.current] = 0;
+        return next;
+      });
+    })();
+    return () => { live = false; };
+  }, [chats, groups, lastRead, userCode]);
 
-      // Filter out users we already have chats with
-      const existingChatUserCodes = chats.map(chat => 
-        chat.user1_code === userCode ? chat.user2_code : chat.user1_code
-      );
+  const toDm = (m: DmMessage): MessengerMessage => ({ id: m.id, sender_name: m.sender_name, mine: m.sender_code === userCode, content: m.content, created_at: m.created_at });
 
-      const filteredUsers = (data || []).filter(
-        (user: User) => !existingChatUserCodes.includes(user.code)
-      );
-
-      setAvailableUsers(filteredUsers);
-    } catch (e) {
-      console.error("Error in loadAvailableUsers:", e);
-    }
-  };
-
-  const loadMessages = async (chatId: string) => {
-    const requestId = ++messageRequestRef.current;
+  const loadMessages = useCallback(async (key: string) => {
+    const req = ++requestRef.current;
     setLoadingMessages(true);
     try {
-      const { data, error } = await supabase
-        .from("private_messages")
-        .select("*")
-        .eq("chat_id", chatId)
-        .order("created_at", { ascending: true });
-
-      if (error) {
-        console.error("Error loading messages:", error);
-        toast({ title: "שגיאה בטעינת הודעות", variant: "destructive" });
-        return;
+      const [kind, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+      let rows: MessengerMessage[] = [];
+      if (kind === "dm") {
+        const { data, error } = await supabase.from("private_messages").select("*").eq("chat_id", id).order("created_at", { ascending: true });
+        if (error) { fail("שגיאה בטעינת הודעות"); return; }
+        rows = ((data || []) as DmMessage[]).map(toDm);
+      } else {
+        const { data, error } = await rpc("group_messages", { _code: userCode, _group: id });
+        if (error) { fail("שגיאה בטעינת הודעות", error); return; }
+        rows = ((data || []) as { id: string; sender_name: string; is_mine: boolean; content: string; created_at: string }[])
+          .map(m => ({ id: m.id, sender_name: m.sender_name, mine: m.is_mine, content: m.content, created_at: m.created_at }));
       }
-
-      if (activeChatRef.current === chatId && requestId === messageRequestRef.current) {
-        setMessages(prev => mergeTimeline(prev, data || []));
-      }
-    } catch (e) {
-      console.error("Error in loadMessages:", e);
+      if (activeRef.current === key && req === requestRef.current) setMessages(prev => mergeTimeline(prev, rows));
     } finally {
-      if (requestId === messageRequestRef.current) setLoadingMessages(false);
+      if (req === requestRef.current) setLoadingMessages(false);
     }
+  }, [userCode]);
+
+  const groupMembersLoad = useCallback(async (groupId: string) => {
+    const { data, error } = await rpc("group_members", { _code: userCode, _group: groupId });
+    if (!error) setMembers((data || []) as GroupMember[]);
+  }, [userCode]);
+
+  // Selecting a conversation
+  useEffect(() => {
+    activeRef.current = selectedKey;
+    setMessages([]);
+    setMembers([]);
+    if (groupChannelRef.current) { supabase.removeChannel(groupChannelRef.current); groupChannelRef.current = null; }
+    if (!selectedKey) return;
+    loadMessages(selectedKey);
+    markRead(selectedKey);
+    if (selectedKey.startsWith("group:")) {
+      const gid = selectedKey.slice(6);
+      groupMembersLoad(gid);
+      // Groups use a ping-only broadcast: members re-fetch through the membership-checked function.
+      const channel = supabase.channel(`group-chat-${gid}`)
+        .on("broadcast", { event: "new" }, () => { if (activeRef.current === selectedKey) { loadMessages(selectedKey); markRead(selectedKey); } loadGroups(); })
+        .subscribe(status => setConnected(status === "SUBSCRIBED"));
+      groupChannelRef.current = channel;
+      const poll = window.setInterval(() => { if (activeRef.current === selectedKey) loadMessages(selectedKey); }, 8000);
+      return () => window.clearInterval(poll);
+    }
+  }, [selectedKey]);
+  useEffect(() => () => { if (groupChannelRef.current) supabase.removeChannel(groupChannelRef.current); }, []);
+
+  // Realtime for private chats
+  const chatIdsKey = chats.map(c => c.id).join(",");
+  useEffect(() => {
+    if (!chatIdsKey) return;
+    const ids = new Set(chatIdsKey.split(","));
+    const channel = supabase.channel(`private-messages-${crypto.randomUUID()}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "private_messages" }, payload => {
+        const m = payload.new as DmMessage & { chat_id: string };
+        if (!ids.has(m.chat_id)) return;
+        const key = dmKey(m.chat_id);
+        setChats(prev => prev.map(c => c.id === m.chat_id ? { ...c, last_message_at: m.created_at } : c)
+          .sort((a, b) => (b.last_message_at || b.created_at).localeCompare(a.last_message_at || a.created_at)));
+        if (activeRef.current === key) { setMessages(prev => mergeTimeline(prev, [toDm(m)])); if (m.sender_code !== userCode) markRead(key); return; }
+        if (m.sender_code === userCode) return;
+        setUnread(prev => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
+        if (prefsRef.current.soundEnabled) playNotificationSound();
+        toast({ title: "📱 הודעה חדשה", description: `${m.sender_name}: ${previewText(m.content).substring(0, 50)}` });
+        showBrowserNotification(m.sender_name, m.content);
+      })
+      .subscribe(status => { if (!activeRef.current?.startsWith("group:")) setConnected(status === "SUBSCRIBED"); });
+    return () => { supabase.removeChannel(channel); };
+  }, [chatIdsKey, userCode]);
+
+  const loadUsers = async () => {
+    const { data } = await supabase.from("users").select("code, name, is_premium").neq("code", userCode).order("name");
+    setUsers((data || []) as User[]);
   };
 
-  const createChatWithUser = async (targetUser: User) => {
-    try {
-      const { data: newChat, error } = await supabase
-        .from("private_chats")
-        .insert({
-          user1_code: userCode,
-          user2_code: targetUser.code,
-          user1_name: userName,
-          user2_name: targetUser.name,
-        })
-        .select()
-        .single();
-
-      if (error) {
-        console.error("Error creating chat:", error);
-        toast({ title: "שגיאה ביצירת צ'אט", variant: "destructive" });
-        return;
-      }
-
-      toast({ title: `צ'אט עם ${targetUser.name} נוצר בהצלחה` });
-      setShowUserSelection(false);
-      setSearchQuery("");
-      await loadChats();
-      
-      if (newChat) {
-        setSelectedChat(newChat);
-      }
-    } catch (e) {
-      console.error("Error in createChatWithUser:", e);
-      toast({ title: "שגיאה ביצירת צ'אט", variant: "destructive" });
-    }
-  };
-
-  const sendMessage = async () => {
-    if (!selectedChat || !newMessage.trim() || sendingRef.current) return;
-    const chatId = selectedChat.id;
-    const draft = newMessage;
-    sendingRef.current = true;
-    setSending(true);
-    try {
-      const moderation = await filterContent(draft.trim(), "chat", userCode);
-      if (!moderation.allowed || !moderation.processedContent) {
-        toast({ title: moderation.message || "לא ניתן לשלוח את ההודעה כרגע", variant: "destructive" });
-        return;
-      }
-      const { error: messageError } = await supabase
-        .from("private_messages")
-        .insert({
-          chat_id: chatId,
-          sender_code: userCode,
-          sender_name: userName,
-          content: moderation.processedContent,
-          month_year: currentMonth,
-        });
-
-      if (messageError) {
-        console.error("Error sending message:", messageError);
-        toast({ title: "שגיאה בשליחת הודעה", variant: "destructive" });
-        return;
-      }
-
-      await supabase
-        .from("private_chats")
-        .update({ last_message_at: new Date().toISOString() })
-        .eq("id", chatId);
-
-      setNewMessage(current => current === draft ? "" : current);
-      if (activeChatRef.current === chatId) loadMessages(chatId);
+  // Sending
+  const deliver = async (content: string) => {
+    const key = activeRef.current;
+    if (!key) return false;
+    const id = key.slice(key.indexOf(":") + 1);
+    if (key.startsWith("dm:")) {
+      const { error } = await supabase.from("private_messages").insert({ chat_id: id, sender_code: userCode, sender_name: userName, content, month_year: new Date().toISOString().slice(0, 7) });
+      if (error) { fail("שגיאה בשליחת הודעה"); return false; }
+      await supabase.from("private_chats").update({ last_message_at: new Date().toISOString() }).eq("id", id);
       loadChats();
-    } catch (e) {
-      console.error("Error in sendMessage:", e);
-      toast({ title: "שגיאה בשליחת הודעה", variant: "destructive" });
-    } finally {
-      sendingRef.current = false;
-      setSending(false);
+    } else {
+      const { error } = await rpc("group_send", { _code: userCode, _group: id, _content: content });
+      if (error) { fail("שגיאה בשליחת הודעה", error); return false; }
+      groupChannelRef.current?.send({ type: "broadcast", event: "new", payload: {} });
+      loadGroups();
     }
+    markRead(key);
+    if (activeRef.current === key) loadMessages(key);
+    return true;
   };
 
-  const filteredUsers = availableUsers.filter(user => user.name.toLowerCase().includes(searchQuery.toLowerCase()));
+  const sendText = async () => {
+    const text = draft.trim();
+    if (!text || sendingRef.current || !activeRef.current) return;
+    sendingRef.current = true; setSending(true);
+    try {
+      const moderation = await filterContent(text, "chat", userCode);
+      if (!moderation.allowed || !moderation.processedContent) { toast({ title: moderation.message || "לא ניתן לשלוח את ההודעה כרגע", variant: "destructive" }); return; }
+      if (await deliver(moderation.processedContent)) setDraft(current => current === draft ? "" : current);
+    } finally { sendingRef.current = false; setSending(false); }
+  };
+
+  const sendSticker = async (id: string) => {
+    if (sendingRef.current) return;
+    sendingRef.current = true; setSending(true);
+    try { await deliver(stickerContent(id)); } finally { sendingRef.current = false; setSending(false); }
+  };
+
+  const sendPhoto = async (file: File, caption: string) => {
+    const key = activeRef.current;
+    const problem = photoProblem(file);
+    if (!key || problem) { if (problem) fail(problem); return false; }
+    setUploading(true);
+    try {
+      let cleanCaption = "";
+      if (caption.trim()) {
+        const moderation = await filterContent(caption.trim(), "chat", userCode);
+        if (!moderation.allowed || !moderation.processedContent) { toast({ title: moderation.message || "לא ניתן לשלוח את הכיתוב", variant: "destructive" }); return false; }
+        cleanCaption = moderation.processedContent;
+      }
+      const path = `chat/${key.slice(key.indexOf(":") + 1)}/${crypto.randomUUID()}.${PHOTO_TYPES[file.type]}`;
+      const { error } = await supabase.storage.from("chat-photos").upload(path, file, { contentType: file.type, upsert: false });
+      if (error) { fail("העלאת התמונה נכשלה. נסו שוב.", error); return false; }
+      return await deliver(imageContent(path, cleanCaption));
+    } finally { setUploading(false); }
+  };
+
+  const photoUrl = useCallback(async (path: string) => {
+    const hit = photoCache.get(path);
+    if (hit && hit.expires > Date.now()) return hit.url;
+    const { data, error } = await supabase.storage.from("chat-photos").createSignedUrl(path, 3600);
+    if (error || !data?.signedUrl) return null;
+    photoCache.set(path, { url: data.signedUrl, expires: Date.now() + 50 * 60 * 1000 });
+    return data.signedUrl;
+  }, []);
+
+  // Private chat creation
+  const createChatWithUser = async (target: User) => {
+    const existing = chats.find(c => c.user1_code === target.code || c.user2_code === target.code);
+    if (existing) { setShowNewChat(false); setSelectedKey(dmKey(existing.id)); return; }
+    const { data, error } = await supabase.from("private_chats").insert({ user1_code: userCode, user2_code: target.code, user1_name: userName, user2_name: target.name }).select().single();
+    if (error || !data) { fail("שגיאה ביצירת צ׳אט"); return; }
+    setShowNewChat(false); setSearchQuery("");
+    await loadChats();
+    setSelectedKey(dmKey(data.id));
+  };
+
+  // Groups
+  const createGroup = async (name: string, emoji: string, memberCodes: string[]) => {
+    const moderation = await filterContent(name.trim(), "chat", userCode);
+    if (!moderation.allowed || !moderation.processedContent) { toast({ title: moderation.message || "שם הקבוצה לא אושר", variant: "destructive" }); return false; }
+    const { data, error } = await rpc("group_create", { _code: userCode, _name: moderation.processedContent, _emoji: emoji, _members: memberCodes });
+    if (error) { fail("לא ניתן ליצור את הקבוצה", error); return false; }
+    await loadGroups();
+    setSelectedKey(groupKey(data as string));
+    toast({ title: "הקבוצה נוצרה 🎉" });
+    return true;
+  };
+  const currentGroup = selectedKey?.startsWith("group:") ? groups.find(g => g.group_id === selectedKey.slice(6)) : undefined;
+  const groupAction = async (fn: string, args: Record<string, unknown>, errorTitle: string) => {
+    if (!currentGroup) return false;
+    const { error } = await rpc(fn, { _code: userCode, _group: currentGroup.group_id, ...args });
+    if (error) { fail(errorTitle, error); return false; }
+    await Promise.all([loadGroups(), groupMembersLoad(currentGroup.group_id)]);
+    return true;
+  };
+
+  const conversations: Conversation[] = useMemo(() => {
+    const other = (c: Chat) => (c.user1_code === userCode ? c.user2_name : c.user1_name);
+    const list: Conversation[] = [
+      ...chats.map(c => ({ id: dmKey(c.id), kind: "dm" as const, title: other(c), avatar: other(c).slice(0, 1), lastAt: c.last_message_at || c.created_at, unread: unread[dmKey(c.id)] || 0 })),
+      ...groups.map(g => ({ id: groupKey(g.group_id), kind: "group" as const, title: g.name, avatar: g.avatar_emoji, lastAt: g.last_message_at, unread: unread[groupKey(g.group_id)] || 0, subtitle: `${g.member_count} משתתפים` })),
+    ];
+    return list.sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+  }, [chats, groups, unread, userCode]);
+  const selected = conversations.find(c => c.id === selectedKey) || null;
+  const selectedView = selected && selected.kind === "group" && members.length
+    ? { ...selected, subtitle: members.map(m => (m.is_me ? "את/ה" : m.user_name)).join(", ") }
+    : selected;
+
+  const pickUsers: PickUser[] = users.map(u => ({ code: u.code, name: u.name }));
+  const filteredUsers = users.filter(u => u.name.toLowerCase().includes(searchQuery.toLowerCase()));
 
   return <>
     <MessengerPanels
-      chats={chats} selectedChat={selectedChat} messages={messages} userCode={userCode}
-      unreadCounts={unreadCounts} draft={newMessage} sending={sending} loading={loadingMessages}
-      connected={connected} soundEnabled={soundEnabled} onSelect={chat => { activeChatRef.current = chat?.id || null; setSelectedChat(chat); }}
-      onNew={() => { setShowUserSelection(true); loadAvailableUsers(); }}
-      onDraft={setNewMessage} onSend={sendMessage} onSound={toggleSound}
+      conversations={conversations} selected={selectedView} messages={messages}
+      draft={draft} sending={sending} loading={loadingMessages} connected={connected} soundEnabled={soundEnabled} uploading={uploading}
+      onSelect={key => { activeRef.current = key; setSelectedKey(key); }}
+      onNewChat={() => { setShowNewChat(true); loadUsers(); }}
+      onNewGroup={() => { setShowNewGroup(true); loadUsers(); }}
+      onDraft={setDraft} onSend={sendText} onSticker={sendSticker} onPhoto={sendPhoto}
+      onSound={() => { const v = !soundEnabled; setSoundEnabled(v); localStorage.setItem(`chat-sound-${userCode}`, String(v)); }}
+      onInfo={() => { if (currentGroup) { groupMembersLoad(currentGroup.group_id); loadUsers(); setShowInfo(true); } }}
+      photoUrl={photoUrl}
     />
-    <Dialog open={showUserSelection} onOpenChange={setShowUserSelection}>
+    <Dialog open={showNewChat} onOpenChange={setShowNewChat}>
       <DialogContent className="w-[calc(100%-2rem)] max-w-md" dir="rtl">
         <DialogHeader><DialogTitle className="text-right">שיחה חדשה</DialogTitle></DialogHeader>
         <Input aria-label="חיפוש משתמשים" placeholder="חיפוש לפי שם" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
         <ScrollArea className="h-[300px]">
-          <div className="space-y-2">
+          <div className="space-y-1">
             {filteredUsers.length === 0 ? <p className="py-8 text-center text-muted-foreground">לא נמצאו משתמשים</p> : filteredUsers.map(user =>
-              <Button key={user.code} variant="ghost" className="h-14 w-full justify-start" onClick={() => createChatWithUser(user)}>
+              <Button key={user.code} variant="ghost" className="h-14 w-full justify-start gap-3" onClick={() => createChatWithUser(user)}>
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/20 font-semibold text-primary">{user.name.slice(0, 1)}</span>
                 <AnimatedUsername userCode={user.code}>{user.name}</AnimatedUsername><PremiumBadge userCode={user.code} />
-              </Button>
-            )}
+              </Button>)}
           </div>
         </ScrollArea>
       </DialogContent>
     </Dialog>
+    <CreateGroupDialog open={showNewGroup} onOpenChange={setShowNewGroup} users={pickUsers} onCreate={createGroup} />
+    {currentGroup && <GroupInfoDialog
+      open={showInfo} onOpenChange={setShowInfo} title={currentGroup.name} emoji={currentGroup.avatar_emoji}
+      amAdmin={currentGroup.is_admin} members={members} users={pickUsers}
+      onRename={(name, emoji) => groupAction("group_update", { _name: name, _emoji: emoji }, "לא ניתן לעדכן את הקבוצה")}
+      onAdd={codes => groupAction("group_add_members", { _members: codes }, "לא ניתן להוסיף משתתפים")}
+      onRemove={async id => { await groupAction("group_remove_member", { _member: id }, "לא ניתן להסיר את המשתתף"); }}
+      onSetAdmin={async (id, admin) => { await groupAction("group_set_admin", { _member: id, _admin: admin }, "לא ניתן לשנות הרשאות"); }}
+      onLeave={async () => {
+        const { error } = await rpc("group_leave", { _code: userCode, _group: currentGroup.group_id });
+        if (error) { fail("לא ניתן לצאת מהקבוצה", error); return; }
+        setShowInfo(false); setSelectedKey(null); await loadGroups();
+        toast({ title: "יצאת מהקבוצה" });
+      }}
+    />}
   </>;
 };

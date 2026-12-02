@@ -655,3 +655,42 @@ All colors MUST be HSL.
 @media (prefers-reduced-motion: reduce) {
   .hw-bat, .hw-bat > svg, .hw-ember, .hw-wisp, .hw-spider, .hw-twinkle, .hw-drift, .hw-equipped, .hw-silhouette { animation: none; }
 }
+
+/* Messenger (WhatsApp-inspired, original styling) */
+:root {
+  --chat-wall: 222 40% 7%;
+  --chat-wall-dot: 235 60% 70% / 0.06;
+  --bubble-out: 158 62% 24%;
+  --bubble-out-foreground: 150 30% 96%;
+  --bubble-in: 222 32% 15%;
+  --bubble-in-foreground: 210 40% 96%;
+  --chat-accent: 152 68% 45%;
+}
+.chat-wallpaper {
+  background-color: hsl(var(--chat-wall));
+  background-image:
+    radial-gradient(hsl(var(--chat-wall-dot)) 1.2px, transparent 1.2px),
+    radial-gradient(hsl(var(--chat-wall-dot)) 1.2px, transparent 1.2px);
+  background-size: 26px 26px;
+  background-position: 0 0, 13px 13px;
+}
+.bubble { position: relative; border-radius: 0.6rem; box-shadow: 0 1px 1px hsl(222 47% 3% / 0.35); }
+.bubble-out { background: hsl(var(--bubble-out)); color: hsl(var(--bubble-out-foreground)); border-top-left-radius: 0.15rem; }
+.bubble-in { background: hsl(var(--bubble-in)); color: hsl(var(--bubble-in-foreground)); border-top-right-radius: 0.15rem; }
+.bubble-out.bubble-tail::before, .bubble-in.bubble-tail::before {
+  content: ""; position: absolute; top: 0; width: 10px; height: 12px;
+}
+.bubble-out.bubble-tail::before { left: -8px; background: hsl(var(--bubble-out)); clip-path: polygon(100% 0, 0 0, 100% 100%); }
+.bubble-in.bubble-tail::before { right: -8px; background: hsl(var(--bubble-in)); clip-path: polygon(0 0, 100% 0, 0 100%); }
+.chat-accent { color: hsl(var(--chat-accent)); }
+.bg-chat-accent { background: hsl(var(--chat-accent)); color: hsl(222 47% 6%); }
+.sticker-card {
+  background: linear-gradient(145deg, hsl(var(--sticker-hue) 80% 62%), hsl(calc(var(--sticker-hue) + 40) 75% 48%));
+  color: hsl(222 47% 6%);
+  box-shadow: 0 6px 18px -6px hsl(var(--sticker-hue) 80% 40% / 0.6), inset 0 0 0 3px hsl(0 0% 100% / 0.85);
+}
+@keyframes sticker-pop { 0% { transform: scale(0.6) rotate(-6deg); opacity: 0; } 70% { transform: scale(1.06) rotate(2deg); } 100% { transform: scale(1) rotate(0); opacity: 1; } }
+.sticker-pop { animation: sticker-pop 420ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes bubble-in { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
+.bubble-enter { animation: bubble-in 220ms ease-out both; }
+@media (prefers-reduced-motion: reduce) { .sticker-pop, .bubble-enter { animation: none; } }
