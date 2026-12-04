@@ -1,5 +1,10 @@
 # Schooltrade major update
 
+## December 4 scope
+- [ ] Move Crypto money and complete progress to authenticated account records with exact arithmetic, atomic saves and idempotent legacy import; never overwrite newer cloud data or import logged-out saves.
+- [ ] Review and upgrade every existing Christmas event asset and visual section while preserving IDs, ownership, prices, dates, rewards and event logic.
+- [ ] Test migration idempotency, account isolation, refresh/device persistence, precision and Christmas ownership/purchase preservation; report any authentication-dependent checks honestly.
+
 ## November 5 scope
 - [ ] Dec 1: WhatsApp-style chat look, groups, stickers and photo sending (user accepted photos are not truly private until secure sign-in).
 - [x] Upgrade existing messenger layout, conversation/message search, multiline composer and mobile back navigation; timeline ordering/deduplication verified with 11 tests and desktop/mobile UI fixtures, not real-user sending.

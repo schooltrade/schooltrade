@@ -251,6 +251,105 @@ export type Database = {
         }
         Relationships: []
       }
+      crypto_game_ledger: {
+        Row: {
+          action: string
+          balance_after: number
+          balance_delta: number
+          created_at: string
+          id: number
+          request_id: string
+          revision: number
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          balance_after: number
+          balance_delta: number
+          created_at?: string
+          id?: never
+          request_id: string
+          revision: number
+          user_id: string
+        }
+        Update: {
+          action?: string
+          balance_after?: number
+          balance_delta?: number
+          created_at?: string
+          id?: never
+          request_id?: string
+          revision?: number
+          user_id?: string
+        }
+        Relationships: []
+      }
+      crypto_game_requests: {
+        Row: {
+          action: string
+          created_at: string
+          request_id: string
+          response: NonNullable<Json>
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          created_at?: string
+          request_id: string
+          response: NonNullable<Json>
+          user_id: string
+        }
+        Update: {
+          action?: string
+          created_at?: string
+          request_id?: string
+          response?: NonNullable<Json>
+          user_id?: string
+        }
+        Relationships: []
+      }
+      crypto_game_states: {
+        Row: {
+          balance: number
+          created_at: string
+          game_state: NonNullable<Json>
+          imported_at: string | null
+          legacy_state: Json | null
+          legacy_status: string
+          reviewed_at: string | null
+          revision: number
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          balance?: number
+          created_at?: string
+          game_state: NonNullable<Json>
+          imported_at?: string | null
+          legacy_state?: Json | null
+          legacy_status?: string
+          reviewed_at?: string | null
+          revision?: number
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          balance?: number
+          created_at?: string
+          game_state?: NonNullable<Json>
+          imported_at?: string | null
+          legacy_state?: Json | null
+          legacy_status?: string
+          reviewed_at?: string | null
+          revision?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       equipped_skins: {
         Row: {
           updated_at: string
@@ -978,6 +1077,7 @@ export type Database = {
         }
         Returns: boolean
       }
+      crypto_game_new_state: { Args: Record<PropertyKey, never>; Returns: Json }
       expire_old_subscriptions: {
         Args: Record<PropertyKey, never>
         Returns: undefined

@@ -29,6 +29,20 @@
       "when": 1796156477274,
       "tag": "0003_chat_photos_policies",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796370722806,
+      "tag": "0004_create_account_crypto_saves",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796370837684,
+      "tag": "0005_server_initialized_crypto_catalog",
+      "breakpoints": true
     }
   ]
 }
