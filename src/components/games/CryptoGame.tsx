@@ -525,7 +525,7 @@ export const CryptoGame = ({ userCode }: CryptoGameProps) => {
           title: "שמירת הענן לא נטענה",
           description: "נסה לטעון מחדש.",
           variant: "destructive"
-        });
+  });
       }
     };
 
