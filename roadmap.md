@@ -1,6 +1,7 @@
 # Schooltrade major update
 
 ## December 4 scope
+- [ ] Add a separate secure email/password sign-in inside Crypto only (user-approved exception to login preservation); leave Schooltrade authentication unchanged.
 - [ ] Move Crypto money and complete progress to authenticated account records with exact arithmetic, atomic saves and idempotent legacy import; never overwrite newer cloud data or import logged-out saves.
 - [ ] Review and upgrade every existing Christmas event asset and visual section while preserving IDs, ownership, prices, dates, rewards and event logic.
 - [ ] Test migration idempotency, account isolation, refresh/device persistence, precision and Christmas ownership/purchase preservation; report any authentication-dependent checks honestly.

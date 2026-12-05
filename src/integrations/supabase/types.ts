@@ -1077,7 +1077,22 @@ export type Database = {
         }
         Returns: boolean
       }
+      crypto_game_commit: {
+        Args: {
+          _action: string
+          _expected_revision: number
+          _game_state: Json
+          _request_id: string
+          _result: Json
+          _user_id: string
+        }
+        Returns: Json
+      }
       crypto_game_new_state: { Args: Record<PropertyKey, never>; Returns: Json }
+      crypto_game_review_legacy: {
+        Args: { _approve: boolean; _user_id: string }
+        Returns: undefined
+      }
       expire_old_subscriptions: {
         Args: Record<PropertyKey, never>
         Returns: undefined

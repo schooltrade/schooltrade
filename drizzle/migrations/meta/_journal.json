@@ -43,6 +43,13 @@
       "when": 1796370837684,
       "tag": "0005_server_initialized_crypto_catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796454374469,
+      "tag": "0006_atomic_crypto_commits_and_catalog_repair",
+      "breakpoints": true
     }
   ]
 }
