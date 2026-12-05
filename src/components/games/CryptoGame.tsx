@@ -4,6 +4,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
+import type { Session } from "@supabase/supabase-js";
+import { CryptoAccount, type CryptoCloudStatus } from "./CryptoAccount";
+import { applyCryptoCloudAction, loadCryptoCloud, type CloudLegacyStatus, type CryptoCloudAction, type CryptoCloudResponse } from "@/lib/cryptoCloud";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -79,6 +82,8 @@ interface GameState {
   holdings: { [id: string]: Holding[] }; // New - track each purchase with its buy percentage
   totalInvested: number;
   history: { action: string; timestamp: number }[];
+  _eventData?: EventData;
+  [key: string]: unknown;
 }
 
 interface EventData {
@@ -340,7 +345,7 @@ const balance =
   const totalInvested = Math.max(0, Math.min(MAX_CAP, safeNumber(raw.totalInvested, 0)));
   const history = Array.isArray(raw.history) ? raw.history.slice(0, 50) : [];
 
-  return { balance, cryptos, portfolio, holdings, totalInvested, history };
+  return { ...raw, balance, cryptos, portfolio, holdings, totalInvested, history } as GameState;
 };
 
 export const CryptoGame = ({ userCode }: CryptoGameProps) => {
@@ -366,6 +371,22 @@ export const CryptoGame = ({ userCode }: CryptoGameProps) => {
   const surgeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const eventSoundPlayedRef = useRef<boolean>(false);
   const { toast } = useToast();
+  const [authSession, setAuthSession] = useState<Session | null | undefined>(undefined);
+  const [cloudStatus, setCloudStatus] = useState<CryptoCloudStatus>("local");
+  const [legacyStatus, setLegacyStatus] = useState<CloudLegacyStatus | null>(null);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const cloudRevisionRef = useRef(0);
+  const cloudStatusRef = useRef<CryptoCloudStatus>("local");
+  const cloudQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+
+  const handleSessionChange = useCallback((session: Session | null) => {
+    setAuthSession(session);
+  }, []);
+
+  const updateCloudStatus = useCallback((status: CryptoCloudStatus) => {
+    cloudStatusRef.current = status;
+    setCloudStatus(status);
+  }, []);
 
   // Update global sound state when local state changes
   useEffect(() => {
@@ -439,40 +460,79 @@ export const CryptoGame = ({ userCode }: CryptoGameProps) => {
     }
   }, [isEventActive, toast]);
 
-  // Load game state from localStorage (with sanitization)
+  // Logged-out play keeps the legacy local save. Authenticated play uses the backend exclusively.
   useEffect(() => {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
+    if (authSession === undefined) return;
+    let cancelled = false;
+
+    const loadLocal = () => {
+      setLegacyStatus(null);
+      updateCloudStatus("local");
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (!saved) {
+        initializeNewGame();
+        return;
+      }
       try {
-        const parsed = JSON.parse(saved);
-        const sanitized = sanitizeGameState(parsed);
-        if (!sanitized) {
-          console.warn("[CryptoGame] corrupted state, resetting crypto game only");
-          localStorage.removeItem(STORAGE_KEY);
-          initializeNewGame();
-        } else {
-          setGameState(sanitized);
-        }
-      } catch (e) {
-        console.error("Error loading game state:", e);
-        localStorage.removeItem(STORAGE_KEY);
+        const sanitized = sanitizeGameState(JSON.parse(saved));
+        if (sanitized) setGameState(sanitized);
+        else initializeNewGame();
+      } catch (error) {
+        console.error("Error loading local Crypto save:", error);
+        localStorage.setItem(`${STORAGE_KEY}-unreadable-backup`, saved);
         initializeNewGame();
       }
-    } else {
-      initializeNewGame();
-    }
-  }, []);
+    };
 
-  // Save game state to localStorage
+    const loadCloud = async () => {
+      updateCloudStatus("loading");
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        let legacyState: unknown;
+        if (saved) {
+          try {
+            legacyState = sanitizeGameState(JSON.parse(saved)) ?? undefined;
+          } catch {
+            legacyState = undefined;
+          }
+        }
+        let legacyEventData: unknown;
+        const savedEvent = localStorage.getItem(EVENT_STORAGE_KEY);
+        if (savedEvent) {
+          try { legacyEventData = JSON.parse(savedEvent); } catch { legacyEventData = undefined; }
+        }
+        const response = await loadCryptoCloud<GameState>(legacyState, legacyEventData);
+        if (cancelled) return;
+        const sanitized = sanitizeGameState(response.state);
+        if (!sanitized) throw new Error("Invalid cloud Crypto state");
+        cloudRevisionRef.current = response.revision;
+        setLegacyStatus(response.legacyStatus);
+        setGameState(sanitized);
+        if (sanitized._eventData) setEventData(sanitized._eventData);
+        updateCloudStatus(response.legacyStatus === "pending" ? "pending" : response.legacyStatus === "rejected" ? "rejected" : "ready");
+      } catch (error) {
+        if (cancelled) return;
+        console.error("Error loading cloud Crypto save:", error);
+        updateCloudStatus("error");
+        toast({ title: "שמירת הענן לא נטענה", description: "השמירה המקומית לא שונתה. נסה שוב מאוחר יותר.", variant: "destructive" });
+      }
+    };
+
+    if (authSession) void loadCloud();
+    else loadLocal();
+    return () => { cancelled = true; };
+  }, [authSession, toast, updateCloudStatus]);
+
+  // Browser storage remains only the logged-out/legacy path, never an authenticated source of truth.
   useEffect(() => {
-    if (gameState) {
+    if (gameState && cloudStatus === "local") {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(gameState));
     }
-  }, [gameState]);
+  }, [gameState, cloudStatus]);
 
   // Special bonus for specific user codes - $10 million one-time bonus
   useEffect(() => {
-    if (!userCode || !gameState) return;
+    if (!userCode || !gameState || cloudStatus !== "local") return;
     
     // Check if this user is eligible for the special bonus
     if (SPECIAL_BONUS_CODES.includes(userCode)) {
@@ -502,7 +562,7 @@ export const CryptoGame = ({ userCode }: CryptoGameProps) => {
         });
       }
     }
-  }, [userCode, gameState !== null]);
+  }, [userCode, gameState !== null, cloudStatus]);
 
   const initializeNewGame = () => {
     setGameState({
@@ -537,8 +597,56 @@ export const CryptoGame = ({ userCode }: CryptoGameProps) => {
     }
   }, [gameState]);
 
+  const runCloudAction = useCallback((action: CryptoCloudAction, payload: Record<string, unknown> = {}) => {
+    const task = cloudQueueRef.current.then(async (): Promise<CryptoCloudResponse<GameState> | null> => {
+      if (cloudStatusRef.current !== "ready") return null;
+      setCloudBusy(true);
+      try {
+        const response = await applyCryptoCloudAction<GameState>(action, payload, cloudRevisionRef.current);
+        const sanitized = sanitizeGameState(response.state);
+        if (!sanitized) throw new Error("Invalid cloud response");
+        cloudRevisionRef.current = response.revision;
+        setLegacyStatus(response.legacyStatus);
+        setGameState(sanitized);
+        if (sanitized._eventData) setEventData(sanitized._eventData);
+        if (response.conflict) {
+          toast({ title: "נטענה התקדמות חדשה יותר", description: "הפעולה לא בוצעה פעמיים. נסה שוב על הנתונים המעודכנים." });
+        }
+        if (response.result?.spike) {
+          setSpikeAnimation(response.result.spike);
+          playEventSound("massive");
+          if (spikeTimeoutRef.current) clearTimeout(spikeTimeoutRef.current);
+          spikeTimeoutRef.current = setTimeout(() => setSpikeAnimation(null), 5000);
+        }
+        if (response.result?.surge) {
+          setSurgeAnimation(response.result.surge);
+          playEventSound("surge");
+          if (surgeTimeoutRef.current) clearTimeout(surgeTimeoutRef.current);
+          surgeTimeoutRef.current = setTimeout(() => setSurgeAnimation(null), 2000);
+        }
+        if (response.result?.eventEnded) {
+          toast({ title: "אירוע ה-24 שעות הסתיים", description: "המחירים עודכנו בהתאם לכללי האירוע." });
+        }
+        return response;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Cloud action failed";
+        if (message.includes("awaiting administrator review")) updateCloudStatus("pending");
+        toast({ title: "הפעולה לא נשמרה", description还装: message.includes("Insufficient") ? "אין מספיק מטבעות או יתרה לביצוע הפעולה." : "בדוק את החיבור ונסה שוב.", variant: "destructive" });
+        return null;
+      } finally {
+        setCloudBusy(false);
+      }
+    });
+    cloudQueueRef.current = task.catch(() => null);
+    return task;
+  }, [toast, updateCloudStatus]);
+
   const updatePrices = useCallback(() => {
     if (!gameState) return;
+    if (cloudStatusRef.current !== "local") {
+      if (cloudStatusRef.current === "ready") void runCloudAction("tick");
+      return;
+    }
 
     // Store pre-event prices when event starts
     if (isEventActive && eventData && Object.keys(eventData.preEventPrices).length === 0) {
