@@ -513,20 +513,21 @@ export const CryptoGame = ({ userCode }: CryptoGameProps) => {
         setGameState(sanitized);
         if (sanitized._eventData) setEventData(sanitized._eventData);
         updateCloudStatus(response.legacyStatus === "pending" ? "pending" : response.legacyStatus === "rejected" ? "rejected" : "ready");
-            } catch (error) {
-        if (cancelled) return;
+                    } catch (error) {
+          if (cancelled) return;
 
-        console.error("Error loading cloud Crypto save:", error);
+          console.error("Error loading cloud Crypto save:", error);
 
-        setLoadError(true);
-        updateCloudStatus("error");
+          setLoadError(true);
+          updateCloudStatus("error");
 
-        toast({
-          title: "שמירת הענן לא נטענה",
-          description: "נסה לטעון מחדש.",
-          variant: "destructive"
-  });
-      }
+          toast({
+            title: "שמירת הענן לא נטענה",
+            description: "נסה לטעון מחדש.",
+            variant: "destructive"
+          });
+        }
+      };
     };
 
     if (authSession) void loadCloud();
