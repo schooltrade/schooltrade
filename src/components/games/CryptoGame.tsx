@@ -350,6 +350,8 @@ const balance =
 
 export const CryptoGame = ({ userCode }: CryptoGameProps) => {
   const [gameState, setGameState] = useState<GameState | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [selectedCrypto, setSelectedCrypto] = useState<Crypto | null>(null);
   const [buyAmount, setBuyAmount] = useState("");
   const [showCreateDialog, setShowCreateDialog] = useState(false);
@@ -485,6 +487,7 @@ export const CryptoGame = ({ userCode }: CryptoGameProps) => {
     };
 
     const loadCloud = async () => {
+      setLoadError(false);
       updateCloudStatus("loading");
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
@@ -511,17 +514,24 @@ export const CryptoGame = ({ userCode }: CryptoGameProps) => {
         if (sanitized._eventData) setEventData(sanitized._eventData);
         updateCloudStatus(response.legacyStatus === "pending" ? "pending" : response.legacyStatus === "rejected" ? "rejected" : "ready");
       } catch (error) {
-        if (cancelled) return;
-        console.error("Error loading cloud Crypto save:", error);
-        updateCloudStatus("error");
-        toast({ title: "שמירת הענן לא נטענה", description: "השמירה המקומית לא שונתה. נסה שוב מאוחר יותר.", variant: "destructive" });
-      }
-    };
+  if (cancelled) return;
+
+  console.error("Error loading cloud Crypto save:", error);
+
+  setLoadError(true);
+  updateCloudStatus("error");
+
+  toast({
+    title: "שמירת הענן לא נטענה",
+    description: "נסה לטעון מחדש.",
+    variant: "destructive"
+  });
+}
 
     if (authSession) void loadCloud();
     else loadLocal();
     return () => { cancelled = true; };
-  }, [authSession, toast, updateCloudStatus]);
+  }, [authSession, toast, updateCloudStatus, loadAttempt]);
 
   // Browser storage remains only the logged-out/legacy path, never an authenticated source of truth.
   useEffect(() => {
@@ -1156,14 +1166,36 @@ const formatPrice = (price: number | string | Decimal) => {
     }
   }) || [];
 
-  if (!gameState) {
+if (!gameState) {
+  if (loadError) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <RefreshCw className="w-8 h-8 animate-spin" />
+      <div className="flex flex-col items-center justify-center h-64 gap-4">
+        <p className="text-lg font-semibold">
+          לא ניתן לטעון את המשחק
+        </p>
+
+        <p className="text-sm text-muted-foreground">
+          אירעה שגיאה בחיבור לשמירת הענן.
+        </p>
+
+        <Button
+          onClick={() => {
+            setLoadError(false);
+            setLoadAttempt(prev => prev + 1);
+          }}
+        >
+          נסה שוב
+        </Button>
       </div>
     );
   }
 
+  return (
+    <div className="flex items-center justify-center h-64">
+      <RefreshCw className="w-8 h-8 animate-spin" />
+    </div>
+  );
+}
   const totalValue = new Decimal(gameState.balance).plus(getPortfolioValue());
 const profit = totalValue.minus(20);
 const profitPercent = profit.dividedBy(20).times(100);
