@@ -524,10 +524,10 @@ export const CryptoGame = ({ userCode }: CryptoGameProps) => {
   toast({
     title: "שמירת הענן לא נטענה",
     description: "נסה לטעון מחדש.",
-    variant: "destructive"
+  variant: "destructive"
   });
 }
-
+    };
     if (authSession) void loadCloud();
     else loadLocal();
     return () => { cancelled = true; };
