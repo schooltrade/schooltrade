@@ -1,3 +1,4 @@
+import { CalendarDays, Snowflake } from "lucide-react";
 import { useChristmas } from "@/contexts/ChristmasContext";
 
 export const ChristmasCountdown = () => {
@@ -6,16 +7,12 @@ export const ChristmasCountdown = () => {
   if (!isChristmasActive || daysUntilChristmas <= 0) return null;
 
   return (
-    <div 
-      className="fixed top-16 left-0 right-0 z-50 bg-gradient-to-r from-red-600 via-green-600 to-red-600 text-white py-2 px-4 text-center shadow-lg"
-      dir="rtl"
-    >
-      <div className="container mx-auto flex items-center justify-center gap-4">
-        <span className="text-2xl">🎄</span>
-        <span className="text-lg font-bold">
-          ימים עד חג המולד: <span className="text-yellow-300 text-xl">{daysUntilChristmas}</span>
-        </span>
-        <span className="text-2xl">🎅</span>
+    <div className="christmas-countdown fixed inset-x-0 top-16 z-50 px-4 py-2 text-center" dir="rtl">
+      <div className="container mx-auto flex items-center justify-center gap-3 text-sm sm:text-base">
+        <Snowflake className="christmas-ice-text h-5 w-5" aria-hidden="true" />
+        <span className="font-medium">ימים עד חג המולד:</span>
+        <strong className="christmas-gold-text text-xl tabular-nums">{daysUntilChristmas}</strong>
+        <CalendarDays className="christmas-gold-text h-5 w-5" aria-hidden="true" />
       </div>
     </div>
   );

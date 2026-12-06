@@ -642,7 +642,7 @@ export const CryptoGame = ({ userCode }: CryptoGameProps) => {
       } catch (error) {
         const message = error instanceof Error ? error.message : "Cloud action failed";
         if (message.includes("awaiting administrator review")) updateCloudStatus("pending");
-        toast({ title: "הפעולה לא נשמרה", description还装: message.includes("Insufficient") ? "אין מספיק מטבעות או יתרה לביצוע הפעולה." : "בדוק את החיבור ונסה שוב.", variant: "destructive" });
+        toast({ title: "הפעולה לא נשמרה", description: message.includes("Insufficient") ? "אין מספיק מטבעות או יתרה לביצוע הפעולה." : "בדוק את החיבור ונסה שוב.", variant: "destructive" });
         return null;
       } finally {
         setCloudBusy(false);
@@ -821,7 +821,7 @@ export const CryptoGame = ({ userCode }: CryptoGameProps) => {
           : prev.history,
       };
     });
-  }, [gameState, isCreator, isEventActive, eventData, toast]);
+  }, [gameState, isCreator, isEventActive, eventData, toast, runCloudAction]);
 
   // Cleanup timeouts on unmount
   useEffect(() => {
@@ -843,6 +843,19 @@ export const CryptoGame = ({ userCode }: CryptoGameProps) => {
 
   const buyCrypto = (crypto: Crypto, amountRaw: number) => {
     if (!gameState) return;
+    if (cloudStatusRef.current !== "local") {
+      if (cloudStatusRef.current !== "ready") {
+        toast({ title: "שמירת הענן אינה מוכנה עדיין", variant: "destructive" });
+        return;
+      }
+      void runCloudAction("buy", { cryptoId: crypto.id, amount: String(amountRaw) }).then((response) => {
+        if (!response || response.conflict) return;
+        toast({ title: `קנית ${amountRaw} ${crypto.name}!`, description: "הרכישה נשמרה בחשבון שלך." });
+        setBuyAmount("");
+        setSelectedCrypto(null);
+      });
+      return;
+    }
 
     const amount = safeNumber(amountRaw, 0);
     if (amount <= 0 || !Number.isFinite(amount)) {
@@ -911,6 +924,17 @@ export const CryptoGame = ({ userCode }: CryptoGameProps) => {
 
   const sellCrypto = (crypto: Crypto, amountRaw: number) => {
     if (!gameState) return;
+    if (cloudStatusRef.current !== "local") {
+      if (cloudStatusRef.current !== "ready") {
+        toast({ title: "שמירת הענן אינה מוכנה עדיין", variant: "destructive" });
+        return;
+      }
+      void runCloudAction("sell", { cryptoId: crypto.id, amount: String(amountRaw) }).then((response) => {
+        if (!response || response.conflict) return;
+        toast({ title: `מכרת ${amountRaw} ${crypto.name}!`, description: `המכירה נשמרה בחשבון שלך. רווח/הפסד: $${response.result?.profit ?? "0.00"}` });
+      });
+      return;
+    }
 
     const amount = safeNumber(amountRaw, 0);
     if (amount <= 0 || !Number.isFinite(amount)) {
@@ -1020,6 +1044,21 @@ export const CryptoGame = ({ userCode }: CryptoGameProps) => {
 
   const createCustomCrypto = () => {
     if (!gameState) return;
+    if (cloudStatusRef.current !== "local") {
+      if (cloudStatusRef.current !== "ready") {
+        toast({ title: "שמירת הענן אינה מוכנה עדיין", variant: "destructive" });
+        return;
+      }
+      void runCloudAction("create", { name: newCryptoName, amount: newCryptoAmount, price: newCryptoPrice }).then((response) => {
+        if (!response || response.conflict) return;
+        toast({ title: `המטבע ${newCryptoName} נוצר ונשמר בחשבון שלך!` });
+        setNewCryptoName("");
+        setNewCryptoAmount("");
+        setNewCryptoPrice("");
+        setShowCreateDialog(false);
+      });
+      return;
+    }
     if (!newCryptoName.trim() || !newCryptoAmount || !newCryptoPrice) {
       toast({ title: "מלא את כל השדות!", variant: "destructive" });
       return;
@@ -1086,11 +1125,20 @@ export const CryptoGame = ({ userCode }: CryptoGameProps) => {
   };
 
   const resetGame = () => {
-    if (confirm("האם אתה בטוח שברצונך לאפס את המשחק? כל ההתקדמות תימחק!")) {
-      localStorage.removeItem(STORAGE_KEY);
-      initializeNewGame();
-      toast({ title: "המשחק אופס!" });
+    if (!confirm("האם אתה בטוח שברצונך לאפס את המשחק? כל ההתקדמות תימחק!")) return;
+    if (cloudStatusRef.current !== "local") {
+      if (cloudStatusRef.current !== "ready") {
+        toast({ title: "שמירת הענן אינה מוכנה עדיין", variant: "destructive" });
+        return;
+      }
+      void runCloudAction("reset").then((response) => {
+        if (response && !response.conflict) toast({ title: "משחק הענן אופס ונשמר מחדש!" });
+      });
+      return;
     }
+    localStorage.removeItem(STORAGE_KEY);
+    initializeNewGame();
+    toast({ title: "המשחק אופס!" });
   };
 
 const formatPrice = (price: number | string | Decimal) => {
@@ -1338,6 +1386,9 @@ const profitPercent = profit.dividedBy(20).times(100);
           </Badge>
         )}
       </div>
+
+      <CryptoAccount onSessionChange={handleSessionChange} cloudStatus={cloudStatus} legacyStatus={legacyStatus} />
+      {cloudBusy && <p className="relative z-10 text-center text-xs text-muted-foreground">שומר פעולה בחשבון…</p>}
 
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 relative z-10">

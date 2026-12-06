@@ -694,3 +694,147 @@ All colors MUST be HSL.
 @keyframes bubble-in { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
 .bubble-enter { animation: bubble-in 220ms ease-out both; }
 @media (prefers-reduced-motion: reduce) { .sticker-pop, .bubble-enter { animation: none; } }
+
+/* Christmas event: midnight winter glass, warm metal, ice and pine. */
+:root {
+  --christmas-night: 220 58% 8%;
+  --christmas-panel: 217 48% 13%;
+  --christmas-panel-raised: 215 43% 18%;
+  --christmas-ice: 193 82% 76%;
+  --christmas-snow: 200 45% 97%;
+  --christmas-gold: 41 82% 67%;
+  --christmas-red: 351 58% 50%;
+  --christmas-green: 162 54% 25%;
+  --christmas-muted: 207 24% 73%;
+  --christmas-rare: 207 80% 65%;
+  --christmas-exclusive: 267 65% 70%;
+  --christmas-mythic: 337 65% 65%;
+}
+.christmas-panel {
+  position: relative;
+  border: 1px solid hsl(var(--christmas-ice) / .2);
+  background: linear-gradient(145deg, hsl(var(--christmas-panel-raised) / .9), hsl(var(--christmas-panel) / .82));
+  box-shadow: 0 18px 55px hsl(var(--christmas-night) / .45), inset 0 1px hsl(var(--christmas-snow) / .08);
+  backdrop-filter: blur(18px);
+}
+.christmas-hero {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid hsl(var(--christmas-gold) / .28);
+  background:
+    radial-gradient(circle at 20% 0%, hsl(var(--christmas-ice) / .18), transparent 40%),
+    linear-gradient(135deg, hsl(var(--christmas-panel-raised)), hsl(var(--christmas-night)));
+  box-shadow: 0 20px 65px hsl(var(--christmas-night) / .55);
+}
+.christmas-title { color: hsl(var(--christmas-snow)); letter-spacing: -.025em; }
+.christmas-subtitle { color: hsl(var(--christmas-muted)); }
+.christmas-gold-text { color: hsl(var(--christmas-gold)); }
+.christmas-ice-text { color: hsl(var(--christmas-ice)); }
+.christmas-tab-list {
+  border: 1px solid hsl(var(--christmas-ice) / .18);
+  background: hsl(var(--christmas-night) / .72);
+  padding: .35rem;
+  border-radius: 1rem;
+}
+.christmas-tab { border-radius: .75rem; color: hsl(var(--christmas-muted)); gap: .45rem; }
+.christmas-tab[data-state="active"] {
+  color: hsl(var(--christmas-snow));
+  background: linear-gradient(135deg, hsl(var(--christmas-green)), hsl(var(--christmas-panel-raised)));
+  box-shadow: inset 0 0 0 1px hsl(var(--christmas-ice) / .25), 0 8px 25px hsl(var(--christmas-night) / .4);
+}
+.christmas-day {
+  container-type: inline-size;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid hsl(var(--christmas-ice) / .2);
+  background: linear-gradient(145deg, hsl(var(--christmas-panel-raised)), hsl(var(--christmas-panel)));
+  box-shadow: inset 0 1px hsl(var(--christmas-snow) / .08), 0 10px 25px hsl(var(--christmas-night) / .3);
+}
+.christmas-day::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(circle at 50% 0%, hsl(var(--christmas-ice) / .15), transparent 58%);
+}
+.christmas-day[data-state="today"] { border-color: hsl(var(--christmas-gold) / .85); box-shadow: 0 0 26px hsl(var(--christmas-gold) / .18); }
+.christmas-day[data-state="opened"] { border-color: hsl(var(--christmas-ice) / .42); background: linear-gradient(145deg, hsl(var(--christmas-green) / .8), hsl(var(--christmas-panel))); }
+.christmas-day[data-state="future"] { opacity: .48; filter: saturate(.55); }
+.christmas-skin-card {
+  content-visibility: auto;
+  contain-intrinsic-size: 180px 240px;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid hsl(var(--christmas-ice) / .2);
+  background: hsl(var(--christmas-panel) / .9);
+  box-shadow: 0 12px 32px hsl(var(--christmas-night) / .38);
+}
+.christmas-skin-card[data-owned="true"]:hover { border-color: hsl(var(--christmas-gold) / .7); transform: translateY(-4px); }
+.christmas-skin-card[data-owned="false"] img { filter: grayscale(1) brightness(.25) blur(1px); }
+.christmas-skin-card[data-rarity="נדיר"] { border-color: hsl(var(--christmas-rare) / .45); }
+.christmas-skin-card[data-rarity="אקסקלוסיבי"] { border-color: hsl(var(--christmas-exclusive) / .45); }
+.christmas-skin-card[data-rarity="אגדי"] { border-color: hsl(var(--christmas-gold) / .6); }
+.christmas-skin-card[data-rarity="מיתי"] { border-color: hsl(var(--christmas-mythic) / .55); }
+.christmas-skin-card[data-rarity="סופר אגדי"] { border-color: hsl(var(--christmas-ice) / .85); box-shadow: 0 0 24px hsl(var(--christmas-ice) / .2); }
+.christmas-art-frame { position: relative; overflow: hidden; background: hsl(var(--christmas-night)); }
+.christmas-art-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(110deg, transparent 20%, hsl(var(--christmas-snow) / .12) 45%, transparent 70%);
+  transform: translateX(-120%);
+  animation: christmas-shine 7s ease-in-out infinite;
+}
+.christmas-art-frame img { width: 100%; height: 100%; object-fit: cover; }
+.christmas-scene { position: relative; overflow: hidden; background: hsl(var(--christmas-night)); }
+.christmas-scene > img.christmas-scene-background { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.christmas-fog {
+  position: absolute;
+  width: 55%;
+  height: 30%;
+  border-radius: 999px;
+  background: hsl(var(--christmas-snow) / .1);
+  filter: blur(28px);
+  animation: christmas-fog 16s ease-in-out infinite alternate;
+}
+.christmas-snowflake {
+  position: absolute;
+  top: -4%;
+  border-radius: 999px;
+  background: hsl(var(--christmas-snow) / .85);
+  box-shadow: 0 0 8px hsl(var(--christmas-ice) / .45);
+  animation: christmas-snow linear infinite;
+}
+.christmas-light {
+  position: relative;
+  width: .65rem;
+  height: .65rem;
+  border-radius: 999px;
+  background: hsl(var(--christmas-gold));
+  box-shadow: 0 0 12px hsl(var(--christmas-gold) / .85);
+  animation: christmas-light 3.2s ease-in-out infinite;
+}
+.christmas-light:nth-child(3n) { background: hsl(var(--christmas-ice)); box-shadow: 0 0 12px hsl(var(--christmas-ice) / .8); }
+.christmas-light:nth-child(5n) { background: hsl(var(--christmas-red)); box-shadow: 0 0 12px hsl(var(--christmas-red) / .8); }
+.christmas-player { filter: drop-shadow(0 8px 7px hsl(var(--christmas-night) / .65)); }
+.christmas-item { filter: drop-shadow(0 5px 6px hsl(var(--christmas-night) / .55)); animation: christmas-idle 4s ease-in-out infinite; }
+.christmas-countdown {
+  border-bottom: 1px solid hsl(var(--christmas-gold) / .28);
+  background: linear-gradient(90deg, hsl(var(--christmas-night) / .96), hsl(var(--christmas-green) / .94), hsl(var(--christmas-night) / .96));
+  color: hsl(var(--christmas-snow));
+  box-shadow: 0 10px 35px hsl(var(--christmas-night) / .35);
+  backdrop-filter: blur(16px);
+}
+.christmas-control { border-color: hsl(var(--christmas-ice) / .28); background: hsl(var(--christmas-panel) / .88); color: hsl(var(--christmas-snow)); }
+.christmas-control:hover { border-color: hsl(var(--christmas-gold) / .65); background: hsl(var(--christmas-panel-raised)); }
+.christmas-control[data-active="true"] { border-color: hsl(var(--christmas-gold) / .7); background: hsl(var(--christmas-green)); }
+@keyframes christmas-snow { from { transform: translate3d(0,-5vh,0) rotate(0); } to { transform: translate3d(24px,108vh,0) rotate(160deg); } }
+@keyframes christmas-fog { from { transform: translate3d(-12%,0,0); opacity: .25; } to { transform: translate3d(45%,8%,0); opacity: .6; } }
+@keyframes christmas-light { 0%,100% { opacity: .5; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.12); } }
+@keyframes christmas-shine { 0%,65% { transform: translateX(-120%); } 85%,100% { transform: translateX(120%); } }
+@keyframes christmas-idle { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@media (prefers-reduced-motion: reduce) {
+  .christmas-snowflake, .christmas-fog, .christmas-light, .christmas-art-frame::after, .christmas-item { animation: none !important; }
+}
