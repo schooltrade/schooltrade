@@ -1,5 +1,10 @@
 # Schooltrade major update
 
+## December 12 rich chat scope
+- [ ] Add persistent delete-for-me and sender/admin delete-for-everyone for text, stickers and every media/voice type, with placeholders, safe media cleanup and live synchronization.
+- [ ] Refine the existing messenger organization and add reduced-motion-aware message, menu, conversation and deletion transitions.
+- [ ] Test deletion permissions, two-account/refresh behavior, media cleanup, mobile/desktop RTL and existing chat regression flows; report actual coverage.
+
 ## December 12 scope
 - [x] Add video and voice messages to the existing private and group chats, including previews, recording controls, playback and failure handling through the participant-checked media gateway.
 - [x] Add persistent deletion for a user's own photo/video/voice messages with confirmation, consistent trash controls and microphone-to-trash animation.
