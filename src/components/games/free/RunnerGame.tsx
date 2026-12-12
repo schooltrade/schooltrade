@@ -18,12 +18,19 @@ export const RunnerGame = ({ userCode, userName }: Props) => {
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin || e.source !== iframeRef.current?.contentWindow) return;
       const data = e.data as any;
       if (!data || typeof data !== "object") return;
+      if (data.type === "subway:start") {
+        submittedRef.current = false;
+        return;
+      }
+      const numericScore = Number(data.score);
+      if (!Number.isFinite(numericScore) || numericScore < 0) return;
       if (data.type === "subway:score") {
-        setScore(data.score || 0);
+        setScore(Math.floor(numericScore));
       } else if (data.type === "subway:gameover") {
-        const finalScore = Math.floor(data.score || 0);
+        const finalScore = Math.floor(numericScore);
         setScore(finalScore);
         if (!submittedRef.current && finalScore > 0) {
           submittedRef.current = true;
@@ -31,8 +38,6 @@ export const RunnerGame = ({ userCode, userName }: Props) => {
           setArcadeBest("runner", finalScore);
           setBest(getArcadeBest("runner"));
         }
-      } else if (data.type === "subway:start") {
-        submittedRef.current = false;
       }
     };
     window.addEventListener("message", onMessage);
