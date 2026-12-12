@@ -32,6 +32,7 @@ const playNotificationSound = () => {
     osc.frequency.setValueAtTime(660, ctx.currentTime + 0.08);
     gain.gain.setValueAtTime(0.18, ctx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
+    osc.onended = () => { void ctx.close(); };
     osc.start(ctx.currentTime); osc.stop(ctx.currentTime + 0.3);
   } catch { /* sound is optional */ }
 };
@@ -69,8 +70,13 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
   const sendingRef = useRef(false);
   const activeRef = useRef<string | null>(null);
   const requestRef = useRef(0);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const hiddenRef = useRef(new Set<string>());
   const groupChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const dmChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const listRef = useRef({ chats, groups });
+  listRef.current = { chats, groups };
   const prefsRef = useRef({ soundEnabled, lastRead });
   prefsRef.current = { soundEnabled, lastRead };
 
@@ -115,7 +121,7 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
   }, [userCode]);
 
   useEffect(() => { loadChats(); loadGroups(); }, [loadChats, loadGroups]);
-  useEffect(() => { const t = window.setInterval(loadGroups, 15000); return () => window.clearInterval(t); }, [loadGroups]);
+
 
   // Unread counts for private chats (exact) and groups (new activity since last read).
   useEffect(() => {
@@ -164,6 +170,7 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
       }
       const hidden = await hiddenRequest;
       if (hidden.unavailable) { fail("לא ניתן לטעון את ההודעות כרגע. נסו שוב."); return; }
+      hiddenRef.current = new Set(hidden.messageIds || []);
       rows = withoutHiddenMessages(rows, hidden.messageIds || []);
       if (activeRef.current === key && req === requestRef.current) setMessages(prev => withoutHiddenMessages(mergeTimeline(prev, rows), hidden.messageIds || []));
     } finally {
@@ -176,84 +183,107 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
     if (!messageIds.length) { setVoiceStates({}); return; }
     try {
       const data = await media({ action: "voiceStatus", convo: key.slice(key.indexOf(":") + 1), messageIds });
-      setVoiceStates((data?.states || {}) as Record<string, VoiceState>);
+      if (activeRef.current === key) setVoiceStates((data?.states || {}) as Record<string, VoiceState>);
     } catch { /* Playback remains available; the gateway still enforces consumption on every URL request. */ }
   }, [media]);
 
+  const voiceIdsKey = messages.filter(m => { const c = parseChatContent(m.content); return c.kind === "audio" && c.once; }).map(m => m.id).join(",");
   useEffect(() => {
-    if (selectedKey) loadVoiceStates(messages, selectedKey);
+    if (selectedKey) loadVoiceStates(messagesRef.current, selectedKey);
     else setVoiceStates({});
-  }, [messages, selectedKey, loadVoiceStates]);
+  }, [voiceIdsKey, selectedKey, loadVoiceStates]);
 
   const groupMembersLoad = useCallback(async (groupId: string) => {
     const { data, error } = await rpc("group_members", { _code: userCode, _group: groupId });
     if (!error) setMembers((data || []) as GroupMember[]);
   }, [userCode]);
 
-  // Selecting a conversation
+  // One channel per open conversation. Doorbells contain no message content or credentials.
   useEffect(() => {
     activeRef.current = selectedKey;
-    setMessages([]);
-    setMembers([]);
-    setDeleteAny(false);
-    if (groupChannelRef.current) { supabase.removeChannel(groupChannelRef.current); groupChannelRef.current = null; }
+    hiddenRef.current = new Set();
+    setMessages([]); setVoiceStates({}); setMembers([]); setDeleteAny(false);
     if (!selectedKey) return;
-    loadMessages(selectedKey);
+    const id = selectedKey.slice(selectedKey.indexOf(":") + 1);
+    const group = selectedKey.startsWith("group:");
+    let live = true;
+    let subscribed = false;
+    let initial: Promise<void>;
+    const sync = async (messageId?: string, reconcile = false) => {
+      await initial;
+      if (!live) return;
+      try {
+        const since = reconcile ? undefined : messagesRef.current.at(-1)?.created_at;
+        const result = await media({ action: "messages", convo: id, ...(messageId ? { messageId } : since ? { since } : {}) });
+        if (!live || activeRef.current !== selectedKey) return;
+        hiddenRef.current = new Set(result.hiddenIds || []);
+        setMessages(prev => withoutHiddenMessages(mergeTimeline(prev, result.messages || []), [...hiddenRef.current]));
+        const last = (result.messages as MessengerMessage[])?.at(-1);
+        if (last) {
+          if (group) setGroups(prev => prev.map(g => g.group_id === id && last.created_at > g.last_message_at ? { ...g, last_message_at: last.created_at } : g));
+          else setChats(prev => prev.map(c => c.id === id && last.created_at > c.last_message_at ? { ...c, last_message_at: last.created_at } : c));
+        }
+        markRead(selectedKey);
+      } catch { setConnected(false); }
+    };
+    const channel = supabase.channel(`${group ? "group" : "dm"}-chat-${id}`)
+      .on("broadcast", { event: "new" }, ({ payload }) => { void sync(payload?.id); })
+      .on("broadcast", { event: "deleted" }, ({ payload }) => { void sync(payload?.id); })
+      .on("broadcast", { event: "hidden" }, ({ payload }) => { void sync(payload?.id); })
+      .on("broadcast", { event: "listened" }, () => { if (live) void loadVoiceStates(messagesRef.current, selectedKey); })
+      .subscribe(status => {
+        if (!live) return;
+        setConnected(status === "SUBSCRIBED");
+        if (status === "SUBSCRIBED") { if (subscribed) void sync(undefined, true); subscribed = true; }
+      });
+    if (group) groupChannelRef.current = channel; else dmChannelRef.current = channel;
+    initial = loadMessages(selectedKey);
     markRead(selectedKey);
-    const conversationId = selectedKey.slice(selectedKey.indexOf(":") + 1);
-    media({ action: "permissions", convo: conversationId })
-      .then(result => { if (activeRef.current === selectedKey) setDeleteAny(!!result?.deleteAny); })
-      .catch(() => { /* Senders can always delete their own messages. */ });
-    if (selectedKey.startsWith("group:")) {
-      const gid = selectedKey.slice(6);
-      groupMembersLoad(gid);
-      // Groups use a ping-only broadcast: members re-fetch through the membership-checked function.
-      const channel = supabase.channel(`group-chat-${gid}`)
-        .on("broadcast", { event: "deleted" }, ({ payload }) => { if (activeRef.current === selectedKey) setMessages(prev => applyMessageDeletion(prev, String(payload?.id || ""), "everyone")); })
-        .on("broadcast", { event: "hidden" }, ({ payload }) => { if (activeRef.current === selectedKey && payload?.code === userCode) setMessages(prev => applyMessageDeletion(prev, String(payload?.id || ""), "me")); })
-        .on("broadcast", { event: "new" }, () => { if (activeRef.current === selectedKey) { loadMessages(selectedKey); markRead(selectedKey); } loadGroups(); })
-        .subscribe(status => setConnected(status === "SUBSCRIBED"));
-      groupChannelRef.current = channel;
-      const poll = window.setInterval(() => { if (activeRef.current === selectedKey) loadMessages(selectedKey); }, 8000);
-      return () => window.clearInterval(poll);
-    }
-  }, [selectedKey]);
-  useEffect(() => () => { if (groupChannelRef.current) supabase.removeChannel(groupChannelRef.current); }, []);
-  // Private chats: a ping so the other side drops a deleted media message without reloading.
-  useEffect(() => {
-    if (!selectedKey?.startsWith("dm:")) return;
-    const channel = supabase.channel(`dm-chat-${selectedKey.slice(3)}`)
-      .on("broadcast", { event: "deleted" }, ({ payload }) => { if (activeRef.current === selectedKey) setMessages(prev => applyMessageDeletion(prev, String(payload?.id || ""), "everyone")); })
-      .on("broadcast", { event: "hidden" }, ({ payload }) => { if (activeRef.current === selectedKey && payload?.code === userCode) setMessages(prev => applyMessageDeletion(prev, String(payload?.id || ""), "me")); })
-      .on("broadcast", { event: "new" }, () => { if (activeRef.current === selectedKey) { loadMessages(selectedKey); markRead(selectedKey); } loadChats(); })
-      .subscribe();
-    dmChannelRef.current = channel;
-    const poll = window.setInterval(() => { if (activeRef.current === selectedKey) loadMessages(selectedKey); }, 8000);
-    return () => { window.clearInterval(poll); supabase.removeChannel(channel); dmChannelRef.current = null; };
-  }, [selectedKey]);
+    media({ action: "permissions", convo: id }).then(result => { if (live) setDeleteAny(!!result?.deleteAny); }).catch(() => {});
+    if (group) void groupMembersLoad(id);
+    const reconnect = () => { if (document.visibilityState === "visible") { void sync(undefined, true); void loadChats(); void loadGroups(); void loadVoiceStates(messagesRef.current, selectedKey); } };
+    window.addEventListener("online", reconnect);
+    document.addEventListener("visibilitychange", reconnect);
+    return () => {
+      live = false;
+      window.removeEventListener("online", reconnect);
+      document.removeEventListener("visibilitychange", reconnect);
+      supabase.removeChannel(channel);
+      if (group) groupChannelRef.current = null; else dmChannelRef.current = null;
+    };
+  }, [selectedKey, media, loadMessages, markRead, groupMembersLoad, loadVoiceStates, loadChats, loadGroups]);
 
-  // Realtime for private chats
-  const chatIdsKey = chats.map(c => c.id).join(",");
+  // Inactive conversations retain unread notifications without refreshing the open timeline.
+  const inactiveKeys = [...chats.map(c => dmKey(c.id)), ...groups.map(g => groupKey(g.group_id))]
+    .filter(key => key !== selectedKey).sort().join(",");
   useEffect(() => {
-    if (!chatIdsKey) return;
-    const ids = new Set(chatIdsKey.split(","));
-    const channel = supabase.channel(`private-messages-${crypto.randomUUID()}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "private_messages" }, payload => {
-        const m = payload.new as DmMessage & { chat_id: string };
-        if (!ids.has(m.chat_id)) return;
-        const key = dmKey(m.chat_id);
-        setChats(prev => prev.map(c => c.id === m.chat_id ? { ...c, last_message_at: m.created_at } : c)
-          .sort((a, b) => (b.last_message_at || b.created_at).localeCompare(a.last_message_at || a.created_at)));
-        if (activeRef.current === key) { setMessages(prev => mergeTimeline(prev, [toDm(m)])); if (m.sender_code !== userCode) markRead(key); return; }
-        if (m.sender_code === userCode) return;
-        setUnread(prev => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
-        if (prefsRef.current.soundEnabled) playNotificationSound();
-        toast({ title: "📱 הודעה חדשה", description: `${m.sender_name}: ${previewText(m.content).substring(0, 50)}` });
-        showBrowserNotification(m.sender_name, m.content);
-      })
-      .subscribe(status => { if (!activeRef.current?.startsWith("group:")) setConnected(status === "SUBSCRIBED"); });
-    return () => { supabase.removeChannel(channel); };
-  }, [chatIdsKey, userCode]);
+    if (!inactiveKeys) return;
+    let live = true;
+    const channels = inactiveKeys.split(",").map(key => {
+      const group = key.startsWith("group:"); const id = key.slice(key.indexOf(":") + 1);
+      let latest = group ? listRef.current.groups.find(g => g.group_id === id)?.last_message_at
+        : listRef.current.chats.find(c => c.id === id)?.last_message_at;
+      return supabase.channel(`${group ? "group" : "dm"}-chat-${id}`)
+        .on("broadcast", { event: "new" }, async () => {
+          try {
+            const result = await media({ action: "messages", convo: id, since: latest });
+            if (!live) return;
+            const rows: MessengerMessage[] = (result.messages || []).filter((m: MessengerMessage) => !latest || m.created_at > latest);
+            const last = rows.at(-1);
+            if (!last) return;
+            latest = last.created_at;
+            if (group) setGroups(prev => prev.map(g => g.group_id === id ? { ...g, last_message_at: latest! } : g));
+            else setChats(prev => prev.map(c => c.id === id ? { ...c, last_message_at: latest! } : c));
+            const received = rows.filter(m => !m.mine);
+            if (!received.length) return;
+            setUnread(prev => ({ ...prev, [key]: (prev[key] || 0) + received.length }));
+            if (prefsRef.current.soundEnabled) playNotificationSound();
+            showBrowserNotification(last.sender_name, last.content);
+          } catch { /* The next doorbell or conversation open reconciles history. */ }
+        }).subscribe();
+    });
+    return () => { live = false; channels.forEach(channel => { void supabase.removeChannel(channel); }); };
+  }, [inactiveKeys, media]);
 
   const loadUsers = async () => {
     const { data } = await supabase.from("users").select("code, name, is_premium").neq("code", userCode).order("name");
@@ -278,7 +308,11 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
       loadGroups();
     }
     markRead(key);
-    if (activeRef.current === key) loadMessages(key);
+    if (activeRef.current === key) {
+      const result = await media({ action: "messages", convo: id, since: messagesRef.current.at(-1)?.created_at });
+      hiddenRef.current = new Set(result.hiddenIds || []);
+      setMessages(prev => withoutHiddenMessages(mergeTimeline(prev, result.messages || []), [...hiddenRef.current]));
+    }
     return true;
   };
 
@@ -348,7 +382,7 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
       channel?.send({
         type: "broadcast",
         event: scope === "me" ? "hidden" : "deleted",
-        payload: scope === "me" ? { id: messageId, code: userCode } : { id: messageId },
+        payload: { id: messageId },
       });
       toast({ title: scope === "me" ? "ההודעה נמחקה אצלך בלבד" : "ההודעה נמחקה אצל כולם" });
     } catch (e) { fail("לא ניתן למחוק את ההודעה", e as Error); }
@@ -368,16 +402,22 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
     } catch { return null; }
   }, [media, userCode]);
 
-  const consumeVoice = async (messageId: string) => {
+  const consumeVoice = async (messageId: string, token: string) => {
     const key = activeRef.current;
     if (!key) return false;
     try {
-      await media({ action: "consumeVoice", convo: key.slice(key.indexOf(":") + 1), messageId });
+      await media({ action: "consumeVoice", convo: key.slice(key.indexOf(":") + 1), messageId, token });
       setVoiceStates(prev => ({ ...prev, [messageId]: { ...prev[messageId], consumed: true, listenedCount: (prev[messageId]?.listenedCount || 0) + 1, recipientCount: prev[messageId]?.recipientCount || 1 } }));
       const channel = key.startsWith("group:") ? groupChannelRef.current : dmChannelRef.current;
       channel?.send({ type: "broadcast", event: "listened", payload: { id: messageId } });
       return true;
     } catch { return false; }
+  };
+
+  const beginVoice = async (messageId: string) => {
+    const key = activeRef.current;
+    if (!key) throw new Error("אין שיחה פעילה");
+    return media({ action: "beginVoice", convo: key.slice(key.indexOf(":") + 1), messageId });
   };
 
   // Private chat creation
@@ -438,7 +478,7 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
       canDeleteAny={deleteAny}
       onSound={() => { const v = !soundEnabled; setSoundEnabled(v); localStorage.setItem(`chat-sound-${userCode}`, String(v)); }}
       onInfo={() => { if (currentGroup) { groupMembersLoad(currentGroup.group_id); loadUsers(); setShowInfo(true); } }}
-      photoUrl={mediaUrl} voiceStates={voiceStates} onConsumeVoice={consumeVoice}
+      photoUrl={mediaUrl} voiceStates={voiceStates} onConsumeVoice={consumeVoice} onBeginVoice={beginVoice}
     />
     <Dialog open={showNewChat} onOpenChange={setShowNewChat}>
       <DialogContent className="w-[calc(100%-2rem)] max-w-md" dir="rtl">

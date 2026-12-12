@@ -78,6 +78,13 @@
       "when": 1797079887301,
       "tag": "0010_add_chat_message_deletion",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797080855649,
+      "tag": "0011_chat_voice_playback_leases",
+      "breakpoints": true
     }
   ]
 }

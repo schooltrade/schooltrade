@@ -234,6 +234,31 @@ export type Database = {
         }
         Relationships: []
       }
+      chat_voice_playbacks: {
+        Row: {
+          conversation_id: string
+          expires_at: string
+          listener_code: string
+          message_id: string
+          token: string
+        }
+        ComputedFields: never
+        Insert: {
+          conversation_id: string
+          expires_at?: string
+          listener_code: string
+          message_id: string
+          token?: string
+        }
+        Update: {
+          conversation_id?: string
+          expires_at?: string
+          listener_code?: string
+          message_id?: string
+          token?: string
+        }
+        Relationships: []
+      }
       comments: {
         Row: {
           content: string
@@ -1127,6 +1152,14 @@ export type Database = {
       chat_delete_for_everyone: {
         Args: { _code: string; _convo: string; _message: string }
         Returns: Json
+      }
+      chat_voice_complete: {
+        Args: { _code: string; _message: string; _token: string }
+        Returns: boolean
+      }
+      chat_voice_reserve: {
+        Args: { _code: string; _convo: string; _message: string }
+        Returns: string
       }
       check_rate_limit: {
         Args: {

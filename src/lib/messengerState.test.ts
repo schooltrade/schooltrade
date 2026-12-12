@@ -34,3 +34,11 @@ test('simultaneous delete-for-everyone updates are idempotent in the local timel
   const once = applyMessageDeletion(rows, 'one', 'everyone');
   expect(applyMessageDeletion(once, 'one', 'everyone')).toEqual(once);
 });
+
+test('unchanged sync retains the timeline and existing player entries', () => {
+  const rows = [{ id: 'voice', created_at: '2026-12-12T10:00:00Z', content: 'audio' }];
+  expect(mergeTimeline(rows, [{ ...rows[0] }])).toBe(rows);
+  const changed = mergeTimeline(rows, [{ id: 'new', created_at: '2026-12-12T10:01:00Z', content: 'שלום' }]);
+  expect(changed[0]).toBe(rows[0]);
+  expect(changed.length).toBe(2);
+});

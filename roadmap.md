@@ -1,5 +1,9 @@
 # Schooltrade major update
 
+## December 12 chat stability fixes
+- [x] Remove full-history polling and keep players, scroll and composer stable during realtime updates.
+- [x] Reserve listen-once playback per recipient, consume only after completion, synchronize status and test separate accounts; 41 tests plus live two-account/device/group/network/recording checks passed. Physical devices remain untested.
+
 ## December 12 rich chat scope
 - [x] Add persistent delete-for-me and sender/admin delete-for-everyone for text, stickers and every media/voice type, with placeholders, safe media cleanup and live synchronization.
 - [x] Refine the existing messenger organization and add reduced-motion-aware message, menu, conversation and deletion transitions.

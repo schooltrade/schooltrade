@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { ArrowRight, Ban, Camera, CheckCheck, Copy, Ear, Film, Image as ImageIcon, Info, Loader2, Maximize, MessageCircle, Mic, MoreVertical, Paperclip, Pause, PenSquare, Play, RotateCcw, Search, Send, Smile, Square, Trash2, Users, Volume2, VolumeX, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,6 +9,7 @@ import { LinkifiedText } from '@/components/LinkifiedText';
 import { matchesMessage, type DeleteScope } from '@/lib/messengerState';
 import { MAX_VOICE_SECONDS, durationLabel, parseChatContent, photoProblem, previewText, videoProblem } from '@/lib/chatContent';
 import { portableVoice } from '@/lib/audioRecording';
+import { shouldConsumeVoice } from '@/lib/voicePlayback';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { STICKER_CATEGORIES, findSticker, type Sticker } from '@/lib/stickers';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -33,7 +34,8 @@ interface Props {
   canDeleteAny: boolean; onSound: () => void; onInfo: () => void;
   photoUrl: (path: string, force?: boolean) => Promise<string | null>;
   voiceStates: Record<string, VoiceState>;
-  onConsumeVoice: (messageId: string) => Promise<boolean>;
+  onConsumeVoice: (messageId: string, token: string) => Promise<boolean>;
+  onBeginVoice: (messageId: string) => Promise<{ token: string; url: string }>;
 }
 const dateLabel = (date: string) => new Date(date).toLocaleDateString('he-IL', { day: 'numeric', month: 'long', year: 'numeric' });
 const timeLabel = (date: string) => new Date(date).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
@@ -147,14 +149,22 @@ function ChatVideo({ path, photoUrl }: { path: string; photoUrl: Props['photoUrl
   </div>;
 }
 
-function ChatAudio({ messageId, path, seconds, once, mine, state, photoUrl, onConsume }: {
+function ChatAudio({ messageId, path, seconds, once, mine, state, photoUrl, onConsume, onBegin }: {
   messageId: string; path: string; seconds: number; once: boolean; mine: boolean; state?: VoiceState;
-  photoUrl: Props['photoUrl']; onConsume: (id: string) => Promise<boolean>;
+  photoUrl: Props['photoUrl']; onConsume: Props['onConsumeVoice']; onBegin: Props['onBeginVoice'];
 }) {
   const [localConsumed, setLocalConsumed] = useState(false);
   const waitingForState = once && !mine && !state;
   const consumed = once && !mine && (localConsumed || !!state?.consumed);
-  const { url, failed, refresh, attempt } = useMediaUrl(path, photoUrl, consumed || waitingForState, once && !mine);
+  const recipientOnce = once && !mine;
+  const media = useMediaUrl(path, photoUrl, consumed || waitingForState || recipientOnce);
+  const [reservation, setReservation] = useState<{ token: string; url: string } | null>(null);
+  const reservationExpiresRef = useRef(0);
+  const acquiringRef = useRef(false);
+  const startedRef = useRef(false);
+  const completedRef = useRef(false);
+  const { failed, refresh, attempt } = media;
+  const url = recipientOnce ? reservation?.url : media.url;
   const audioRef = useRef<HTMLAudioElement>(null);
   const positionRef = useRef(0);
   const [playing, setPlaying] = useState(false);
@@ -164,38 +174,57 @@ function ChatAudio({ messageId, path, seconds, once, mine, state, photoUrl, onCo
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState('');
   const [consuming, setConsuming] = useState(false);
-  const retry = () => { positionRef.current = audioRef.current?.currentTime || 0; setError(''); refresh(); };
+  const retry = () => {
+    positionRef.current = audioRef.current?.currentTime || 0; setError('');
+    if (recipientOnce) {
+      if (reservation && Date.now() < reservationExpiresRef.current) audioRef.current?.load();
+      else { setReservation(null); positionRef.current = 0; startedRef.current = false; }
+    }
+    else refresh();
+  };
   const toggle = async () => {
-    const audio = audioRef.current; if (!audio || consumed || consuming || waitingForState) return;
+    const audio = audioRef.current; if (!audio || consumed || consuming || waitingForState || completedRef.current || acquiringRef.current) return;
     try {
-      if (audio.paused) { if (audio.ended) audio.currentTime = 0; setLoading(true); await audio.play(); }
+      if (audio.paused) {
+        setLoading(true);
+        if (recipientOnce && !reservation) {
+          acquiringRef.current = true;
+          const lease = await onBegin(messageId);
+          reservationExpiresRef.current = Date.now() + 150_000;
+          flushSync(() => setReservation(lease));
+        }
+        if (audio.ended) audio.currentTime = 0;
+        await audio.play();
+      }
       else audio.pause();
       setError('');
-    } catch { setLoading(false); setError('הניגון נחסם או שההקלטה אינה נתמכת בדפדפן.'); }
+    } catch { setLoading(false); setError('לא ניתן לנגן כרגע. ייתכן שההודעה פתוחה במכשיר אחר. נסו שוב לאחר שתי דקות וחצי.'); }
+    finally { acquiringRef.current = false; }
   };
   const finish = async () => {
     setPlaying(false); setLoading(false);
-    if (!once || mine || localConsumed) return;
+    if (localConsumed || !shouldConsumeVoice(once, mine, startedRef.current, !!audioRef.current?.ended, completedRef.current)) return;
+    completedRef.current = true;
     setConsuming(true);
-    const ok = await onConsume(messageId);
+    const ok = await onConsume(messageId, reservation?.token || '');
     setConsuming(false);
     if (ok) { setLocalConsumed(true); audioRef.current?.pause(); }
     else setError('ההאזנה הסתיימה, אך שמירת הסימון נכשלה. אשרו כדי לסיים.');
   };
   const confirmConsumption = async () => {
-    setConsuming(true); const ok = await onConsume(messageId); setConsuming(false);
+    setConsuming(true); const ok = await onConsume(messageId, reservation?.token || ''); setConsuming(false);
     if (ok) { setLocalConsumed(true); setError(''); }
   };
   const listened = once && mine && (state?.listenedCount || 0) > 0;
   return <div className={`voice-message w-64 max-w-full py-1 ${once ? 'voice-once' : ''}`}>
     <div className="flex items-center gap-2" dir="ltr">
       <audio ref={audioRef} src={consumed ? undefined : url || undefined} preload="metadata" aria-label={`הודעה קולית, ${durationLabel(seconds)}`}
-        onPlay={() => { setPlaying(true); setLoading(false); }} onPause={() => setPlaying(false)} onEnded={finish}
+        onPlay={() => setPlaying(true)} onPlaying={() => { startedRef.current = true; setPlaying(true); setLoading(false); }} onPause={() => setPlaying(false)} onEnded={finish}
         onTimeUpdate={e => { setCurrent(e.currentTarget.currentTime); positionRef.current = e.currentTarget.currentTime; }}
         onLoadedMetadata={e => { const a = e.currentTarget; if (Number.isFinite(a.duration)) setDuration(a.duration); if (positionRef.current > 0 && positionRef.current < a.duration) a.currentTime = positionRef.current; setLoading(false); }}
         onCanPlay={() => setLoading(false)} onWaiting={() => setLoading(true)}
-        onError={() => { if (!consumed && attempt === 0) retry(); else if (!consumed) { setLoading(false); setError('ההקלטה לא נטענה. בדקו את החיבור ונסו שוב.'); } }} />
-      <Button type="button" size="icon" variant="ghost" className="h-9 w-9 shrink-0 rounded-full" disabled={consumed || consuming || waitingForState || !url} aria-label={consumed ? 'כבר האזנת להודעה' : waitingForState ? 'בודק סטטוס האזנה' : playing ? 'השהיית ההקלטה' : 'ניגון ההקלטה'} onClick={toggle}>
+        onError={() => { if (!consumed && !recipientOnce && attempt === 0) retry(); else if (!consumed) { setLoading(false); setError('ההקלטה לא נטענה. בדקו את החיבור ונסו שוב.'); } }} />
+      <Button type="button" size="icon" variant="ghost" className="h-9 w-9 shrink-0 rounded-full" disabled={consumed || consuming || waitingForState || (recipientOnce && completedRef.current) || (!recipientOnce && !url)} aria-label={consumed ? 'כבר האזנת להודעה' : waitingForState ? 'בודק סטטוס האזנה' : playing ? 'השהיית ההקלטה' : 'ניגון ההקלטה'} onClick={toggle}>
         {consuming || loading || waitingForState ? <Loader2 className="animate-spin" /> : consumed ? <CheckCheck /> : playing ? <Pause /> : <Play className="fill-current" />}
       </Button>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -203,7 +232,7 @@ function ChatAudio({ messageId, path, seconds, once, mine, state, photoUrl, onCo
           {[8, 13, 18, 10, 16, 21, 12, 18, 9, 15, 20, 11, 17, 13, 8, 16, 19, 10, 14, 8].map((height, index) => <i key={index} style={{ height, animationDelay: `${index * -45}ms` }} />)}
         </div>
         <div className="flex items-center gap-1.5">
-          <MediaProgress value={current} max={duration || seconds} label="מיקום בהודעה הקולית" disabled={consumed} onSeek={v => { if (audioRef.current) audioRef.current.currentTime = v; setCurrent(v); }} />
+          <MediaProgress value={current} max={duration || seconds} label="מיקום בהודעה הקולית" disabled={consumed || recipientOnce} onSeek={v => { if (audioRef.current) audioRef.current.currentTime = v; setCurrent(v); }} />
           <span className="shrink-0 text-[10px] tabular-nums">{durationLabel(current || seconds)}</span>
         </div>
         <div className="flex items-center gap-1 text-[11px] opacity-75" dir="rtl">
@@ -234,6 +263,8 @@ export function MessengerPanels(props: Props) {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<{ id: string; kind: string; scope: DeleteScope } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const logRef = useRef<HTMLDivElement>(null);
+  const nearBottomRef = useRef(true);
   const videoRef = useRef<HTMLInputElement>(null);
   const [photoCaption, setPhotoCaption] = useState('');
   const [photoError, setPhotoError] = useState('');
@@ -254,8 +285,9 @@ export function MessengerPanels(props: Props) {
     && (conversationFilter === 'all' || (conversationFilter === 'unread' ? c.unread > 0 : c.kind === 'group')));
   const messages = props.messages.filter(m => matchesMessage(previewText(m.content), messageSearch));
   useEffect(() => {
-    if (!messageSearch && !props.loading) endRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (!messageSearch && !props.loading && nearBottomRef.current) endRef.current?.scrollIntoView({ block: 'nearest', behavior: 'auto' });
   }, [props.selected?.id, messages.length, messageSearch, props.loading]);
+  useEffect(() => { nearBottomRef.current = true; }, [props.selected?.id]);
   const totalUnread = props.conversations.reduce((sum, c) => sum + c.unread, 0);
   const isGroup = props.selected?.kind === 'group';
   const select = (id: string | null) => { setMessageSearch(''); setSearchOpen(false); setStickersOpen(false); setAttachOpen(false); setVoicePreview(null); props.onSelect(id); };
@@ -336,7 +368,7 @@ export function MessengerPanels(props: Props) {
       </header>
       {!props.connected && <p role="status" className="border-b border-border bg-muted px-4 py-2 text-center text-xs text-muted-foreground">העדכון החי מתחבר מחדש…</p>}
       {searchOpen && <div className="border-b border-border bg-card p-3"><Input autoFocus aria-label="חיפוש בהודעות" placeholder="חיפוש בהודעות" value={messageSearch} onChange={e => setMessageSearch(e.target.value)} /></div>}
-      <div role="log" aria-label="הודעות בשיחה" aria-live="polite" className="chat-wallpaper min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 md:px-10">
+      <div ref={logRef} onScroll={e => { const el = e.currentTarget; nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }} role="log" aria-label="הודעות בשיחה" aria-live="polite" className="chat-wallpaper min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 md:px-10">
         {props.loading ? <div role="status" className="flex justify-center gap-2 py-8 text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" />טוען הודעות…</div> : <>
           {messages.length === 0 && <p className="mx-auto mt-10 w-fit rounded-md bg-card/80 px-4 py-2 text-center text-sm text-muted-foreground">{messageSearch ? 'לא נמצאו הודעות' : 'אין הודעות עדיין — שלחו את הראשונה 👋'}</p>}
           {messages.map((message, index) => {
@@ -384,7 +416,7 @@ export function MessengerPanels(props: Props) {
                   </div> : parsed.kind === 'video' ? <div className="chat-media-layout">
                     <ChatVideo path={parsed.path} photoUrl={props.photoUrl} />
                     {parsed.caption && <p className="mt-1 whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]"><LinkifiedText text={parsed.caption} /></p>}
-                  </div> : parsed.kind === 'audio' ? <ChatAudio messageId={message.id} path={parsed.path} seconds={parsed.seconds} once={parsed.once} mine={message.mine} state={props.voiceStates[message.id]} photoUrl={props.photoUrl} onConsume={props.onConsumeVoice} />
+                  </div> : parsed.kind === 'audio' ? <ChatAudio messageId={message.id} path={parsed.path} seconds={parsed.seconds} once={parsed.once} mine={message.mine} state={props.voiceStates[message.id]} photoUrl={props.photoUrl} onConsume={props.onConsumeVoice} onBegin={props.onBeginVoice} />
                   : <p className="whitespace-pre-wrap break-words text-[15px] leading-6 [overflow-wrap:anywhere]"><LinkifiedText text={parsed.kind === 'text' ? parsed.text : 'מדבקה'} /></p>}
                   {meta}
                 </article>}

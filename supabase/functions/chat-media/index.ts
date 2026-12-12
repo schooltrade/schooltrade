@@ -101,8 +101,8 @@ Deno.serve(async req => {
       if (!kind) continue;
       if (VOICE_EXT.test(p)) {
         const message = await voiceByPath(kind, m[1], p);
-        if (message && ONCE.test(message.content) && message.sender_code !== code && await hasListened(message.id, code)) {
-          blocked[p] = "listened";
+        if (message && ONCE.test(message.content) && message.sender_code !== code) {
+          blocked[p] = await hasListened(message.id, code) ? "listened" : "reservation required";
           continue;
         }
       }
@@ -137,22 +137,50 @@ Deno.serve(async req => {
     return json({ states });
   }
 
-  if (body.action === "consumeVoice") {
+  if (body.action === "messages") {
+    const convo = String(body.convo || "");
+    if (!UUID.test(convo)) return json({ error: "bad request" }, 400);
+    const kind = await participant(code, convo);
+    if (!kind) return json({ error: "forbidden" }, 403);
+    const source = messageSource(kind, convo);
+    let query = db.from(source.table).select("id,sender_code,sender_name,content,created_at").eq(source.column, convo);
+    if (body.messageId) {
+      if (!UUID.test(String(body.messageId))) return json({ error: "bad request" }, 400);
+      query = query.eq("id", String(body.messageId));
+    } else if (body.since) {
+      if (!Number.isFinite(Date.parse(String(body.since)))) return json({ error: "bad request" }, 400);
+      query = query.gte("created_at", String(body.since));
+    }
+    const [{ data, error }, hidden] = await Promise.all([
+      query.order("created_at", { ascending: true }),
+      db.from("chat_message_hides").select("message_id").eq("conversation_id", convo).eq("user_code", code),
+    ]);
+    if (error || hidden.error) return json({ error: "messages unavailable" }, 500);
+    return json({ messages: (data || []).map(m => ({ id: m.id, sender_name: m.sender_name, mine: m.sender_code === code, content: m.content, created_at: m.created_at })), hiddenIds: (hidden.data || []).map(h => h.message_id) });
+  }
+
+  if (body.action === "beginVoice" || body.action === "consumeVoice") {
     const convo = String(body.convo || ""); const id = String(body.messageId || "");
     if (!UUID.test(convo) || !UUID.test(id)) return json({ error: "bad request" }, 400);
     const kind = await participant(code, convo);
     if (!kind) return json({ error: "forbidden" }, 403);
     const message = await messageById(kind, convo, id);
-    if (!message || !ONCE.test(message.content) || message.sender_code === code) return json({ error: "forbidden" }, 403);
-    const already = await hasListened(id, code);
-    if (!already) {
-      const { error } = await db.from("chat_voice_listens").upsert(
-        { conversation_id: convo, message_id: id, listener_code: code },
-        { onConflict: "message_id,listener_code", ignoreDuplicates: true },
-      );
-      if (error) return json({ error: "listen receipt unavailable" }, 500);
+    if (!message || !message.content.startsWith("[[aud:") || !ONCE.test(message.content) || message.sender_code === code) return json({ error: "forbidden" }, 403);
+    if (body.action === "beginVoice") {
+      const { data: token, error } = await db.rpc("chat_voice_reserve", { _message: id, _code: code, _convo: convo });
+      if (error) return json({ error: "playback unavailable" }, 500);
+      if (!token) return json({ error: "already listened or playing on another device" }, 409);
+      const path = message.content.match(MEDIA)?.[1];
+      if (!path || path.split("/")[1] !== convo) return json({ error: "bad media" }, 400);
+      const { data } = await db.storage.from(BUCKET).createSignedUrl(path, 150);
+      if (!data?.signedUrl) return json({ error: "playback unavailable" }, 500);
+      return json({ token, url: data.signedUrl });
     }
-    return json({ consumed: true, already });
+    const token = String(body.token || "");
+    if (!UUID.test(token)) return json({ error: "playback token required" }, 400);
+    const { data, error } = await db.rpc("chat_voice_complete", { _message: id, _code: code, _token: token });
+    if (error || !data) return json({ error: "playback reservation expired" }, 409);
+    return json({ consumed: true });
   }
 
   if (body.action === "hidden" || body.action === "permissions") {
@@ -204,6 +232,7 @@ Deno.serve(async req => {
     }
     await Promise.all([
       db.from("chat_voice_listens").delete().eq("message_id", id),
+      db.from("chat_voice_playbacks").delete().eq("message_id", id),
       db.from("chat_message_hides").delete().eq("message_id", id),
     ]);
     return json({ deleted: true, scope });
