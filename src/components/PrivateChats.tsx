@@ -3,7 +3,7 @@ import { filterContent } from "@/lib/security";
 import { MessengerPanels, type Conversation, type MessengerMessage } from "@/components/MessengerPanels";
 import { CreateGroupDialog, GroupInfoDialog, type GroupMember, type PickUser } from "@/components/GroupDialogs";
 import { mergeTimeline } from "@/lib/messengerState";
-import { PHOTO_TYPES, imageContent, photoProblem, previewText, stickerContent } from "@/lib/chatContent";
+import { audioContent, audioProblem, baseType, imageContent, photoProblem, previewText, stickerContent, videoContent, videoProblem } from "@/lib/chatContent";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -68,6 +68,7 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
   const activeRef = useRef<string | null>(null);
   const requestRef = useRef(0);
   const groupChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const dmChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const prefsRef = useRef({ soundEnabled, lastRead });
   prefsRef.current = { soundEnabled, lastRead };
 
@@ -174,6 +175,7 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
       groupMembersLoad(gid);
       // Groups use a ping-only broadcast: members re-fetch through the membership-checked function.
       const channel = supabase.channel(`group-chat-${gid}`)
+        .on("broadcast", { event: "deleted" }, ({ payload }) => { if (activeRef.current === selectedKey) setMessages(prev => prev.filter(m => m.id !== payload?.id)); })
         .on("broadcast", { event: "new" }, () => { if (activeRef.current === selectedKey) { loadMessages(selectedKey); markRead(selectedKey); } loadGroups(); })
         .subscribe(status => setConnected(status === "SUBSCRIBED"));
       groupChannelRef.current = channel;
@@ -182,6 +184,15 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
     }
   }, [selectedKey]);
   useEffect(() => () => { if (groupChannelRef.current) supabase.removeChannel(groupChannelRef.current); }, []);
+  // Private chats: a ping so the other side drops a deleted media message without reloading.
+  useEffect(() => {
+    if (!selectedKey?.startsWith("dm:")) return;
+    const channel = supabase.channel(`dm-chat-${selectedKey.slice(3)}`)
+      .on("broadcast", { event: "deleted" }, ({ payload }) => { if (activeRef.current === selectedKey) setMessages(prev => prev.filter(m => m.id !== payload?.id)); })
+      .subscribe();
+    dmChannelRef.current = channel;
+    return () => { supabase.removeChannel(channel); dmChannelRef.current = null; };
+  }, [selectedKey]);
 
   // Realtime for private chats
   const chatIdsKey = chats.map(c => c.id).join(",");
@@ -249,33 +260,75 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
     try { await deliver(stickerContent(id)); } finally { sendingRef.current = false; setSending(false); }
   };
 
-  const sendPhoto = async (file: File, caption: string) => {
+  // All chat media goes through the participant-checked chat-media function; storage is closed to browsers.
+  const media = useCallback(async (body: Record<string, unknown>) => {
+    const { data, error } = await supabase.functions.invoke("chat-media", { body: { code: userCode, ...body } });
+    if (error) throw error;
+    return data as any;
+  }, [userCode]);
+
+  const uploadMedia = async (file: Blob) => {
+    const key = activeRef.current!;
+    const { path, token } = await media({ action: "upload", convo: key.slice(key.indexOf(":") + 1), type: baseType(file.type) });
+    const { error } = await supabase.storage.from("chat-photos").uploadToSignedUrl(path, token, file, { contentType: baseType(file.type) });
+    if (error) throw error;
+    return path as string;
+  };
+
+  const moderateCaption = async (caption: string) => {
+    if (!caption.trim()) return "";
+    const moderation = await filterContent(caption.trim(), "chat", userCode);
+    if (!moderation.allowed || !moderation.processedContent) { toast({ title: moderation.message || "לא ניתן לשלוח את הכיתוב", variant: "destructive" }); return null; }
+    return moderation.processedContent;
+  };
+
+  const sendFile = async (file: File, caption: string, seconds: number) => {
     const key = activeRef.current;
-    const problem = photoProblem(file);
+    const video = file.type.startsWith("video/");
+    const problem = video ? videoProblem(file) : photoProblem(file);
     if (!key || problem) { if (problem) fail(problem); return false; }
     setUploading(true);
     try {
-      let cleanCaption = "";
-      if (caption.trim()) {
-        const moderation = await filterContent(caption.trim(), "chat", userCode);
-        if (!moderation.allowed || !moderation.processedContent) { toast({ title: moderation.message || "לא ניתן לשלוח את הכיתוב", variant: "destructive" }); return false; }
-        cleanCaption = moderation.processedContent;
-      }
-      const path = `chat/${key.slice(key.indexOf(":") + 1)}/${crypto.randomUUID()}.${PHOTO_TYPES[file.type]}`;
-      const { error } = await supabase.storage.from("chat-photos").upload(path, file, { contentType: file.type, upsert: false });
-      if (error) { fail("העלאת התמונה נכשלה. נסו שוב.", error); return false; }
-      return await deliver(imageContent(path, cleanCaption));
-    } finally { setUploading(false); }
+      const clean = await moderateCaption(caption);
+      if (clean === null) return false;
+      const path = await uploadMedia(file);
+      return await deliver(video ? videoContent(path, seconds, clean) : imageContent(path, clean));
+    } catch (e) { fail(video ? "העלאת הסרטון נכשלה. נסו שוב." : "העלאת התמונה נכשלה. נסו שוב.", e as Error); return false; }
+    finally { setUploading(false); }
   };
 
-  const photoUrl = useCallback(async (path: string) => {
+  const sendVoice = async (blob: Blob, seconds: number) => {
+    const problem = audioProblem(blob, seconds);
+    if (!activeRef.current || problem) { if (problem) fail(problem); return false; }
+    setUploading(true);
+    try { return await deliver(audioContent(await uploadMedia(blob), seconds)); }
+    catch (e) { fail("שליחת ההודעה הקולית נכשלה. נסו שוב.", e as Error); return false; }
+    finally { setUploading(false); }
+  };
+
+  const deleteMedia = async (messageId: string) => {
+    const key = activeRef.current;
+    if (!key) return;
+    try {
+      await media({ action: "delete", convo: key.slice(key.indexOf(":") + 1), messageId });
+      setMessages(prev => prev.filter(m => m.id !== messageId));
+      if (key.startsWith("group:")) groupChannelRef.current?.send({ type: "broadcast", event: "deleted", payload: { id: messageId } });
+      else dmChannelRef.current?.send({ type: "broadcast", event: "deleted", payload: { id: messageId } });
+      toast({ title: "המדיה נמחקה לכולם" });
+    } catch (e) { fail("לא ניתן למחוק את ההודעה", e as Error); }
+  };
+
+  const mediaUrl = useCallback(async (path: string) => {
     const hit = photoCache.get(path);
     if (hit && hit.expires > Date.now()) return hit.url;
-    const { data, error } = await supabase.storage.from("chat-photos").createSignedUrl(path, 3600);
-    if (error || !data?.signedUrl) return null;
-    photoCache.set(path, { url: data.signedUrl, expires: Date.now() + 50 * 60 * 1000 });
-    return data.signedUrl;
-  }, []);
+    try {
+      const { urls } = await media({ action: "view", paths: [path] });
+      const url = urls?.[path];
+      if (!url) return null;
+      photoCache.set(path, { url, expires: Date.now() + 50 * 60 * 1000 });
+      return url as string;
+    } catch { return null; }
+  }, [media]);
 
   // Private chat creation
   const createChatWithUser = async (target: User) => {
@@ -331,10 +384,10 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
       onSelect={key => { activeRef.current = key; setSelectedKey(key); }}
       onNewChat={() => { setShowNewChat(true); loadUsers(); }}
       onNewGroup={() => { setShowNewGroup(true); loadUsers(); }}
-      onDraft={setDraft} onSend={sendText} onSticker={sendSticker} onPhoto={sendPhoto}
+      onDraft={setDraft} onSend={sendText} onSticker={sendSticker} onPhoto={sendFile} onVoice={sendVoice} onDeleteMedia={deleteMedia}
       onSound={() => { const v = !soundEnabled; setSoundEnabled(v); localStorage.setItem(`chat-sound-${userCode}`, String(v)); }}
       onInfo={() => { if (currentGroup) { groupMembersLoad(currentGroup.group_id); loadUsers(); setShowInfo(true); } }}
-      photoUrl={photoUrl}
+      photoUrl={mediaUrl}
     />
     <Dialog open={showNewChat} onOpenChange={setShowNewChat}>
       <DialogContent className="w-[calc(100%-2rem)] max-w-md" dir="rtl">
