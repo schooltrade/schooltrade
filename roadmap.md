@@ -1,5 +1,11 @@
 # Schooltrade major update
 
+## December 12 scope
+- [ ] Add video and voice messages to the existing private and group chats, including previews, recording controls, playback and failure handling.
+- [ ] Add persistent deletion for a user's own photo/video messages with confirmation and subtle animations; add delete-for-everyone only where safely authorized.
+- [ ] Diagnose and fix Runner asset loading, invisible coins, inverted train ramps and post-death animation state without changing gameplay or rewards.
+- [ ] Run focused tests and real desktop/mobile gameplay and chat checks; report any unverified authenticated or cross-device behavior.
+
 ## December 4 scope
 - [ ] Add a separate secure email/password sign-in inside Crypto only (user-approved exception to login preservation); leave Schooltrade authentication unchanged.
 - [ ] Move Crypto money and complete progress to authenticated account records with exact arithmetic, atomic saves and idempotent legacy import; never overwrite newer cloud data or import logged-out saves.
