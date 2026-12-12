@@ -371,9 +371,9 @@ export class UI {
                 : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
                       d.getDate()
                   ).padStart(2, '0')}`;
-            const ws = Array.isArray(r.weapons) && r.weapons.length ? r.weapons.join(' + ') : '—';
+            const ws = Array.isArray(r.weapons) && r.weapons.length ? r.weapons.filter((w) => typeof w === 'string' && /^[\w-]{1,40}$/.test(w)).join(' + ') : '—';
             const nh = r.noHit ? `<span class="no-hit">${t('noHit')}</span>` : '';
-            return `<div class="hs-row wide"><span>${i + 1}</span><span>${mm}:${ss}</span><span>Lv.${r.level ?? 1}</span><span>${r.kills ?? 0}</span><span class="weapons">${ws}</span><span>${dstr}</span><span>${nh}</span></div>`;
+            return `<div class="hs-row wide"><span>${i + 1}</span><span>${mm}:${ss}</span><span>Lv.${Number(r.level) || 1}</span><span>${Number(r.kills) || 0}</span><span class="weapons">${ws}</span><span>${dstr}</span><span>${nh}</span></div>`;
         };
         const renderSpeedRow = (r, i) => {
             const ms = r.timeMs || 0;
@@ -392,8 +392,8 @@ export class UI {
                 : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
                       d.getDate()
                   ).padStart(2, '0')}`;
-            const ws = Array.isArray(r.weapons) && r.weapons.length ? r.weapons.join(' + ') : '—';
-            return `<div class="hs-row wide"><span>${i + 1}</span><span>${mm}:${ss}.${ml}</span><span>Lv.${r.level ?? 1}</span><span>${r.kills ?? 0}</span><span class="weapons">${ws}</span><span>${dstr}</span></div>`;
+            const ws = Array.isArray(r.weapons) && r.weapons.length ? r.weapons.filter((w) => typeof w === 'string' && /^[\w-]{1,40}$/.test(w)).join(' + ') : '—';
+            return `<div class="hs-row wide"><span>${i + 1}</span><span>${mm}:${ss}.${ml}</span><span>Lv.${Number(r.level) || 1}</span><span>${Number(r.kills) || 0}</span><span class="weapons">${ws}</span><span>${dstr}</span></div>`;
         };
         m.innerHTML = `
             <div class="overlay-card leaderboard-card">
@@ -992,7 +992,7 @@ export class UI {
                                 .padStart(2, '0');
                             const d = new Date(r.date || 0);
                             const dstr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-                            return `<div class="hs-row"><span>${i + 1}</span><span>${mm}:${ss}</span><span>${r.level}</span><span>${r.kills}</span><span>${dstr}</span></div>`;
+                            return `<div class="hs-row"><span>${i + 1}</span><span>${mm}:${ss}</span><span>${Number(r.level) || 0}</span><span>${Number(r.kills) || 0}</span><span>${dstr}</span></div>`;
                         })
                         .join('');
             }

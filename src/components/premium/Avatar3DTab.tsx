@@ -142,6 +142,8 @@ export const Avatar3DTab = ({ userCode }: Avatar3DTabProps) => {
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
+      if (event.origin !== "https://readyplayer.me" && !/^https:\/\/[a-z0-9-]+\.readyplayer\.me$/.test(event.origin)) return;
+      if (iframeRef.current && event.source !== iframeRef.current.contentWindow) return;
       const json = parseFrameMessage(event.data);
       const eventName = json?.eventName || json?.type;
 

@@ -50,6 +50,13 @@
       "when": 1796454374469,
       "tag": "0006_atomic_crypto_commits_and_catalog_repair",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797077197225,
+      "tag": "0007_lock_user_roles_writes",
+      "breakpoints": true
     }
   ]
 }

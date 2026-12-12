@@ -143,7 +143,9 @@ serve(async (req) => {
   }
 
   try {
-    const { content, contentType, userCode } = await req.json();
+    const { content, contentType } = await req.json();
+    // The caller's claimed identity is not verified, so it is never recorded.
+    const userCode = null;
 
     if (!content || !contentType) {
       return new Response(

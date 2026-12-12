@@ -132,7 +132,13 @@ serve(async (req) => {
 
   try {
     const body = await req.json();
-    const { messages, mode } = body;
+    const { mode } = body;
+    const messages = Array.isArray(body.messages)
+      ? body.messages
+          .filter((m: any) => m && (m.role === "user" || m.role === "assistant"))
+          .slice(-40)
+          .map((m: any) => ({ role: m.role, content: m.content }))
+      : body.messages;
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
     if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured");
 

@@ -351,7 +351,13 @@ export class Game {
     _bindLeaderboardImport() {
         if (typeof window === 'undefined') return;
         window.addEventListener('vs-leaderboard-import', (ev) => {
-            const payload = ev.detail || {};
+            const raw = ev.detail || {};
+            const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+            const clean = (r) => { const o = {}; for (const [k, v] of Object.entries(r && typeof r === 'object' ? r : {})) { if (typeof v === 'boolean') o[k] = v; else if (Array.isArray(v)) o[k] = v.filter((x) => typeof x === 'string' && /^[\w-]{1,40}$/.test(x)); else if (typeof v !== 'object') o[k] = num(v); } return o; };
+            const payload = {
+                normal: Array.isArray(raw.normal) ? raw.normal.map(clean) : undefined,
+                speedrun: Array.isArray(raw.speedrun) ? raw.speedrun.map(clean) : undefined,
+            };
             try {
                 if (Array.isArray(payload.normal)) {
                     const seen = new Set(
