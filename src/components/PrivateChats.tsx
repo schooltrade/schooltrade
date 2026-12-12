@@ -1,9 +1,9 @@
 import { participantChats } from "@/lib/chatAccess";
 import { filterContent } from "@/lib/security";
-import { MessengerPanels, type Conversation, type MessengerMessage } from "@/components/MessengerPanels";
+import { MessengerPanels, type Conversation, type MessengerMessage, type VoiceState } from "@/components/MessengerPanels";
 import { CreateGroupDialog, GroupInfoDialog, type GroupMember, type PickUser } from "@/components/GroupDialogs";
 import { mergeTimeline } from "@/lib/messengerState";
-import { audioContent, audioProblem, baseType, imageContent, photoProblem, previewText, stickerContent, videoContent, videoProblem } from "@/lib/chatContent";
+import { audioContent, audioProblem, baseType, imageContent, parseChatContent, photoProblem, previewText, stickerContent, videoContent, videoProblem } from "@/lib/chatContent";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -63,6 +63,7 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
   const [showNewGroup, setShowNewGroup] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   const [members, setMembers] = useState<GroupMember[]>([]);
+  const [voiceStates, setVoiceStates] = useState<Record<string, VoiceState>>({});
   const [searchQuery, setSearchQuery] = useState("");
   const sendingRef = useRef(false);
   const activeRef = useRef<string | null>(null);
@@ -74,6 +75,13 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
 
   const rpc = supabase.rpc.bind(supabase) as unknown as (fn: string, args: Record<string, unknown>) => Promise<{ data: any; error: { message: string } | null }>;
   const fail = (title: string, error?: { message?: string } | null) => toast({ title, description: error?.message, variant: "destructive" });
+
+  // All chat media goes through the participant-checked chat-media function; storage is closed to browsers.
+  const media = useCallback(async (body: Record<string, unknown>) => {
+    const { data, error } = await supabase.functions.invoke("chat-media", { body: { code: userCode, ...body } });
+    if (error) throw error;
+    return data as any;
+  }, [userCode]);
 
   useEffect(() => { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission(); }, []);
   useEffect(() => {
@@ -155,6 +163,20 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
       if (req === requestRef.current) setLoadingMessages(false);
     }
   }, [userCode]);
+
+  const loadVoiceStates = useCallback(async (rows: MessengerMessage[], key: string) => {
+    const messageIds = rows.filter(m => { const c = parseChatContent(m.content); return c.kind === "audio" && c.once; }).map(m => m.id);
+    if (!messageIds.length) { setVoiceStates({}); return; }
+    try {
+      const data = await media({ action: "voiceStatus", convo: key.slice(key.indexOf(":") + 1), messageIds });
+      setVoiceStates((data?.states || {}) as Record<string, VoiceState>);
+    } catch { /* Playback remains available; the gateway still enforces consumption on every URL request. */ }
+  }, [media]);
+
+  useEffect(() => {
+    if (selectedKey) loadVoiceStates(messages, selectedKey);
+    else setVoiceStates({});
+  }, [messages, selectedKey, loadVoiceStates]);
 
   const groupMembersLoad = useCallback(async (groupId: string) => {
     const { data, error } = await rpc("group_members", { _code: userCode, _group: groupId });
@@ -260,13 +282,6 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
     try { await deliver(stickerContent(id)); } finally { sendingRef.current = false; setSending(false); }
   };
 
-  // All chat media goes through the participant-checked chat-media function; storage is closed to browsers.
-  const media = useCallback(async (body: Record<string, unknown>) => {
-    const { data, error } = await supabase.functions.invoke("chat-media", { body: { code: userCode, ...body } });
-    if (error) throw error;
-    return data as any;
-  }, [userCode]);
-
   const uploadMedia = async (file: Blob) => {
     const key = activeRef.current!;
     const { path, token } = await media({ action: "upload", convo: key.slice(key.indexOf(":") + 1), type: baseType(file.type) });
@@ -297,11 +312,11 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
     finally { setUploading(false); }
   };
 
-  const sendVoice = async (blob: Blob, seconds: number) => {
+  const sendVoice = async (blob: Blob, seconds: number, once: boolean) => {
     const problem = audioProblem(blob, seconds);
     if (!activeRef.current || problem) { if (problem) fail(problem); return false; }
     setUploading(true);
-    try { return await deliver(audioContent(await uploadMedia(blob), seconds)); }
+    try { return await deliver(audioContent(await uploadMedia(blob), seconds, once)); }
     catch (e) { fail("שליחת ההודעה הקולית נכשלה. נסו שוב.", e as Error); return false; }
     finally { setUploading(false); }
   };
@@ -318,17 +333,31 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
     } catch (e) { fail("לא ניתן למחוק את ההודעה", e as Error); }
   };
 
-  const mediaUrl = useCallback(async (path: string) => {
-    const hit = photoCache.get(path);
-    if (hit && hit.expires > Date.now()) return hit.url;
+  const mediaUrl = useCallback(async (path: string, force = false) => {
+    const cacheKey = `${userCode}:${path}`;
+    const hit = photoCache.get(cacheKey);
+    if (!force && hit && hit.expires > Date.now()) return hit.url;
+    if (force) photoCache.delete(cacheKey);
     try {
       const { urls } = await media({ action: "view", paths: [path] });
       const url = urls?.[path];
       if (!url) return null;
-      photoCache.set(path, { url, expires: Date.now() + 50 * 60 * 1000 });
+      photoCache.set(cacheKey, { url, expires: Date.now() + 50 * 60 * 1000 });
       return url as string;
     } catch { return null; }
-  }, [media]);
+  }, [media, userCode]);
+
+  const consumeVoice = async (messageId: string) => {
+    const key = activeRef.current;
+    if (!key) return false;
+    try {
+      await media({ action: "consumeVoice", convo: key.slice(key.indexOf(":") + 1), messageId });
+      setVoiceStates(prev => ({ ...prev, [messageId]: { ...prev[messageId], consumed: true, listenedCount: (prev[messageId]?.listenedCount || 0) + 1, recipientCount: prev[messageId]?.recipientCount || 1 } }));
+      const channel = key.startsWith("group:") ? groupChannelRef.current : dmChannelRef.current;
+      channel?.send({ type: "broadcast", event: "listened", payload: { id: messageId } });
+      return true;
+    } catch { return false; }
+  };
 
   // Private chat creation
   const createChatWithUser = async (target: User) => {
@@ -387,7 +416,7 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
       onDraft={setDraft} onSend={sendText} onSticker={sendSticker} onPhoto={sendFile} onVoice={sendVoice} onDeleteMedia={deleteMedia}
       onSound={() => { const v = !soundEnabled; setSoundEnabled(v); localStorage.setItem(`chat-sound-${userCode}`, String(v)); }}
       onInfo={() => { if (currentGroup) { groupMembersLoad(currentGroup.group_id); loadUsers(); setShowInfo(true); } }}
-      photoUrl={mediaUrl}
+      photoUrl={mediaUrl} voiceStates={voiceStates} onConsumeVoice={consumeVoice}
     />
     <Dialog open={showNewChat} onOpenChange={setShowNewChat}>
       <DialogContent className="w-[calc(100%-2rem)] max-w-md" dir="rtl">

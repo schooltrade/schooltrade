@@ -3,17 +3,17 @@ export type ChatContent =
   | { kind: "sticker"; id: string }
   | { kind: "image"; path: string; caption: string }
   | { kind: "video"; path: string; seconds: number; caption: string }
-  | { kind: "audio"; path: string; seconds: number };
+  | { kind: "audio"; path: string; seconds: number; once: boolean };
 
 const UUID = "[0-9a-f-]{36}";
 const STICKER = /^\[\[sticker:([a-z0-9-]{1,40})\]\]$/;
 const IMAGE = new RegExp(`^\\[\\[img:(chat\\/${UUID}\\/${UUID}\\.(?:jpg|png|webp|gif))\\]\\]\\n?([\\s\\S]*)$`);
 const VIDEO = new RegExp(`^\\[\\[vid:(chat\\/${UUID}\\/${UUID}\\.(?:mp4|webm|mov))\\|(\\d{1,4})\\]\\]\\n?([\\s\\S]*)$`);
-const AUDIO = new RegExp(`^\\[\\[aud:(chat\\/${UUID}\\/${UUID}\\.(?:webm|ogg|m4a|mp3))\\|(\\d{1,4})\\]\\]$`);
+const AUDIO = new RegExp(`^\\[\\[aud:(chat\\/${UUID}\\/${UUID}\\.(?:webm|ogg|m4a|mp3|wav))\\|(\\d{1,4})(\\|once)?\\]\\]$`);
 
 export const PHOTO_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
 export const VIDEO_TYPES: Record<string, string> = { "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov" };
-export const AUDIO_TYPES: Record<string, string> = { "audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/mpeg": "mp3" };
+export const AUDIO_TYPES: Record<string, string> = { "audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/mpeg": "mp3", "audio/wav": "wav" };
 export const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
 export const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
@@ -29,8 +29,8 @@ export function imageContent(path: string, caption = "") {
 export function videoContent(path: string, seconds: number, caption = "") {
   return `[[vid:${path}|${Math.max(0, Math.round(seconds))}]]${caption.trim() ? `\n${caption.trim()}` : ""}`;
 }
-export function audioContent(path: string, seconds: number) {
-  return `[[aud:${path}|${Math.max(0, Math.round(seconds))}]]`;
+export function audioContent(path: string, seconds: number, once = false) {
+  return `[[aud:${path}|${Math.max(0, Math.round(seconds))}${once ? "|once" : ""}]]`;
 }
 
 export function parseChatContent(content: string): ChatContent {
@@ -41,12 +41,11 @@ export function parseChatContent(content: string): ChatContent {
   const video = content.match(VIDEO);
   if (video) return { kind: "video", path: video[1], seconds: Number(video[2]), caption: video[3].trim() };
   const audio = content.match(AUDIO);
-  if (audio) return { kind: "audio", path: audio[1], seconds: Number(audio[2]) };
+  if (audio) return { kind: "audio", path: audio[1], seconds: Number(audio[2]), once: audio[3] === "|once" };
   return { kind: "text", text: content };
 }
 
 export const isMedia = (c: ChatContent) => c.kind === "image" || c.kind === "video" || c.kind === "audio";
-
 export const durationLabel = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 export function previewText(content: string) {
@@ -54,7 +53,7 @@ export function previewText(content: string) {
   if (parsed.kind === "sticker") return "מדבקה";
   if (parsed.kind === "image") return parsed.caption ? `📷 ${parsed.caption}` : "📷 תמונה";
   if (parsed.kind === "video") return parsed.caption ? `🎬 ${parsed.caption}` : "🎬 סרטון";
-  if (parsed.kind === "audio") return `🎤 הודעה קולית (${durationLabel(parsed.seconds)})`;
+  if (parsed.kind === "audio") return parsed.once ? `🎤 הודעה קולית להאזנה חד־פעמית (${durationLabel(parsed.seconds)})` : `🎤 הודעה קולית (${durationLabel(parsed.seconds)})`;
   return parsed.text;
 }
 

@@ -181,6 +181,31 @@ export type Database = {
         }
         Relationships: []
       }
+      chat_voice_listens: {
+        Row: {
+          conversation_id: string
+          id: string
+          listened_at: string
+          listener_code: string
+          message_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          conversation_id: string
+          id?: string
+          listened_at?: string
+          listener_code: string
+          message_id: string
+        }
+        Update: {
+          conversation_id?: string
+          id?: string
+          listened_at?: string
+          listener_code?: string
+          message_id?: string
+        }
+        Relationships: []
+      }
       comments: {
         Row: {
           content: string

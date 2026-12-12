@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, Camera, CheckCheck, Film, Mic, Square, Trash2, Image as ImageIcon, Info, Loader2, MessageCircle, Paperclip, PenSquare, Search, Send, Smile, Users, Volume2, VolumeX, X } from 'lucide-react';
+import { ArrowRight, Camera, CheckCheck, Ear, Film, Image as ImageIcon, Info, Loader2, Maximize, MessageCircle, Mic, Paperclip, Pause, PenSquare, Play, RotateCcw, Search, Send, Smile, Square, Trash2, Users, Volume2, VolumeX, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { LinkifiedText } from '@/components/LinkifiedText';
 import { matchesMessage } from '@/lib/messengerState';
 import { MAX_VOICE_SECONDS, durationLabel, isMedia, parseChatContent, photoProblem, previewText, videoProblem } from '@/lib/chatContent';
+import { portableVoice } from '@/lib/audioRecording';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { STICKER_CATEGORIES, findSticker, type Sticker } from '@/lib/stickers';
 
@@ -18,6 +19,7 @@ export interface Conversation {
 export interface MessengerMessage {
   id: string; sender_name: string; mine: boolean; content: string; created_at: string;
 }
+export interface VoiceState { consumed: boolean; listenedCount: number; recipientCount: number }
 interface Props {
   conversations: Conversation[]; selected: Conversation | null; messages: MessengerMessage[];
   draft: string; sending: boolean; loading: boolean; connected: boolean; soundEnabled: boolean;
@@ -25,8 +27,11 @@ interface Props {
   onSelect: (id: string | null) => void; onNewChat: () => void; onNewGroup: () => void;
   onDraft: (draft: string) => void; onSend: () => void; onSticker: (id: string) => void;
   onPhoto: (file: File, caption: string, seconds: number) => Promise<boolean>;
-  onVoice: (blob: Blob, seconds: number) => Promise<boolean>; onDeleteMedia: (messageId: string) => Promise<void>; onSound: () => void; onInfo: () => void;
-  photoUrl: (path: string) => Promise<string | null>;
+  onVoice: (blob: Blob, seconds: number, once: boolean) => Promise<boolean>;
+  onDeleteMedia: (messageId: string) => Promise<void>; onSound: () => void; onInfo: () => void;
+  photoUrl: (path: string, force?: boolean) => Promise<string | null>;
+  voiceStates: Record<string, VoiceState>;
+  onConsumeVoice: (messageId: string) => Promise<boolean>;
 }
 const dateLabel = (date: string) => new Date(date).toLocaleDateString('he-IL', { day: 'numeric', month: 'long', year: 'numeric' });
 const timeLabel = (date: string) => new Date(date).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
@@ -46,35 +51,164 @@ export function StickerView({ sticker, small }: { sticker: Sticker; small?: bool
   </span>;
 }
 
-function ChatPhoto({ path, photoUrl, onOpen }: { path: string; photoUrl: Props['photoUrl']; onOpen: (url: string) => void }) {
+function useMediaUrl(path: string, photoUrl: Props['photoUrl'], disabled = false, force = false) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
-  useEffect(() => { let live = true; photoUrl(path).then(u => { if (!live) return; if (u) setUrl(u); else setFailed(true); }); return () => { live = false; }; }, [path, photoUrl]);
-  if (failed) return <div className="flex h-40 w-56 items-center justify-center rounded-md bg-muted text-xs text-muted-foreground">לא ניתן לטעון את התמונה</div>;
-  if (!url) return <div className="flex h-40 w-56 items-center justify-center rounded-md bg-muted"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>;
-  return <button type="button" onClick={() => onOpen(url)} aria-label="הגדלת תמונה" className="block overflow-hidden rounded-md"><img src={url} alt="תמונה שנשלחה בצ׳אט" loading="lazy" className="max-h-72 w-full max-w-[16rem] object-cover" /></button>;
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    if (disabled) { setUrl(null); setFailed(false); return () => { live = false; }; }
+    setFailed(false);
+    photoUrl(path, force || attempt > 0).then(u => {
+      if (!live) return;
+      if (u) setUrl(u); else setFailed(true);
+    });
+    return () => { live = false; };
+  }, [path, photoUrl, attempt, disabled, force]);
+  const refresh = () => { setUrl(null); setFailed(false); setAttempt(a => a + 1); };
+  return { url, failed, refresh, attempt };
 }
 
-function useMediaUrl(path: string, photoUrl: Props['photoUrl']) {
-  const [url, setUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => { let live = true; photoUrl(path).then(u => { if (!live) return; if (u) setUrl(u); else setFailed(true); }); return () => { live = false; }; }, [path, photoUrl]);
-  return { url, failed };
+function MediaFailure({ children, onRetry }: { children: string; onRetry: () => void }) {
+  return <div className="flex min-h-20 w-56 max-w-full flex-col items-center justify-center gap-2 rounded-md bg-muted p-3 text-center text-xs text-muted-foreground" role="alert">
+    <span>{children}</span><Button type="button" size="sm" variant="outline" onClick={onRetry}><RotateCcw />נסו שוב</Button>
+  </div>;
 }
-function ChatVideo({ path, photoUrl }: { path: string; photoUrl: Props['photoUrl'] }) {
-  const { url, failed } = useMediaUrl(path, photoUrl);
-  if (failed) return <div className="flex h-40 w-56 items-center justify-center rounded-md bg-muted text-xs text-muted-foreground">לא ניתן לטעון את הסרטון</div>;
+
+function ChatPhoto({ path, photoUrl, onOpen }: { path: string; photoUrl: Props['photoUrl']; onOpen: (url: string) => void }) {
+  const { url, failed, refresh, attempt } = useMediaUrl(path, photoUrl);
+  if (failed) return <MediaFailure onRetry={refresh}>לא ניתן לטעון את התמונה</MediaFailure>;
   if (!url) return <div className="flex h-40 w-56 items-center justify-center rounded-md bg-muted"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>;
-  return <video src={url} controls playsInline preload="metadata" aria-label="סרטון שנשלח בצ׳אט" className="max-h-80 w-full max-w-[18rem] rounded-md bg-black" />;
+  return <button type="button" onClick={() => onOpen(url)} aria-label="הגדלת תמונה" className="block overflow-hidden rounded-md">
+    <img src={url} alt="תמונה שנשלחה בצ׳אט" loading="lazy" onError={() => { if (attempt === 0) refresh(); }} className="max-h-72 w-full max-w-[16rem] object-cover" />
+  </button>;
 }
-function ChatAudio({ path, seconds, photoUrl }: { path: string; seconds: number; photoUrl: Props['photoUrl'] }) {
-  const { url, failed } = useMediaUrl(path, photoUrl);
-  return <div className="flex w-64 max-w-full items-center gap-2 py-1">
-    <Mic className="h-5 w-5 shrink-0 chat-accent" aria-hidden />
-    {failed ? <span className="text-xs text-muted-foreground">לא ניתן לטעון את ההקלטה</span>
-      : url ? <audio src={url} controls preload="metadata" aria-label={`הודעה קולית, ${durationLabel(seconds)}`} className="h-9 min-w-0 flex-1" />
-      : <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
-    <span className="shrink-0 text-xs opacity-70">{durationLabel(seconds)}</span>
+
+function MediaProgress({ value, max, label, onSeek, disabled = false }: { value: number; max: number; label: string; onSeek: (value: number) => void; disabled?: boolean }) {
+  const percent = max > 0 ? Math.min(100, Math.max(0, value / max * 100)) : 0;
+  return <input type="range" dir="ltr" min={0} max={max || 1} step={0.05} value={Math.min(value, max || 1)} disabled={disabled}
+    aria-label={label} onChange={e => onSeek(Number(e.target.value))} className="media-progress min-w-0 flex-1" style={{ '--media-progress': `${percent}%` } as React.CSSProperties} />;
+}
+
+function ChatVideo({ path, photoUrl }: { path: string; photoUrl: Props['photoUrl'] }) {
+  const { url, failed, refresh, attempt } = useMediaUrl(path, photoUrl);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const positionRef = useRef(0);
+  const [playing, setPlaying] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [current, setCurrent] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(1);
+  const [error, setError] = useState('');
+  const retry = () => { positionRef.current = videoRef.current?.currentTime || 0; setError(''); setLoading(true); refresh(); };
+  const toggle = async () => {
+    const video = videoRef.current; if (!video) return;
+    try {
+      if (video.paused) { if (video.ended) video.currentTime = 0; await video.play(); }
+      else video.pause();
+      setError('');
+    } catch { setError('הניגון נחסם או שהפורמט אינו נתמך בדפדפן. נסו שוב.'); }
+  };
+  const toggleMute = () => { const video = videoRef.current; if (!video) return; video.muted = !video.muted; setMuted(video.muted); };
+  const fullscreen = async () => {
+    const video = videoRef.current; const shell = shellRef.current;
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else if (shell?.requestFullscreen) await shell.requestFullscreen();
+      else if (video && 'webkitEnterFullscreen' in video) (video as HTMLVideoElement & { webkitEnterFullscreen: () => void }).webkitEnterFullscreen();
+    } catch { setError('המסך המלא אינו זמין כרגע בדפדפן הזה.'); }
+  };
+  if (failed) return <MediaFailure onRetry={retry}>לא ניתן לטעון את הסרטון. ייתכן שהקישור פג או שהפורמט אינו נתמך.</MediaFailure>;
+  if (!url) return <div className="flex h-40 w-56 items-center justify-center rounded-md bg-muted"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>;
+  return <div ref={shellRef} className="video-message w-full max-w-[18rem] overflow-hidden rounded-md bg-background" dir="ltr">
+    <div className="relative">
+      <video ref={videoRef} src={url} playsInline preload="metadata" aria-label="סרטון שנשלח בצ׳אט" className="max-h-80 w-full cursor-pointer"
+        onClick={toggle} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
+        onTimeUpdate={e => { setCurrent(e.currentTarget.currentTime); positionRef.current = e.currentTarget.currentTime; }}
+        onLoadedMetadata={e => { const v = e.currentTarget; setDuration(Number.isFinite(v.duration) ? v.duration : 0); if (positionRef.current > 0 && positionRef.current < v.duration) v.currentTime = positionRef.current; setLoading(false); }}
+        onCanPlay={() => setLoading(false)} onWaiting={() => setLoading(true)}
+        onError={() => { if (attempt === 0) retry(); else { setLoading(false); setError('הסרטון לא נטען. בדקו את החיבור ונסו שוב.'); } }} />
+      {loading && !error && <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/35"><Loader2 className="h-8 w-8 animate-spin text-primary" /></span>}
+      {!playing && !loading && !error && <button type="button" aria-label="ניגון הסרטון" onClick={toggle} className="absolute inset-0 m-auto flex h-14 w-14 items-center justify-center rounded-full bg-background/75 text-primary shadow-lg"><Play className="h-7 w-7 fill-current" /></button>}
+    </div>
+    <div className="flex items-center gap-1.5 bg-card p-2 text-card-foreground">
+      <Button type="button" size="icon" variant="ghost" className="h-8 w-8 shrink-0" aria-label={playing ? 'השהיית הסרטון' : 'ניגון הסרטון'} onClick={toggle}>{playing ? <Pause /> : <Play />}</Button>
+      <MediaProgress value={current} max={duration} label="מיקום בסרטון" onSeek={v => { if (videoRef.current) videoRef.current.currentTime = v; setCurrent(v); }} />
+      <span className="shrink-0 text-[10px] tabular-nums">{durationLabel(current)}</span>
+      <Button type="button" size="icon" variant="ghost" className="h-8 w-8 shrink-0" aria-label={muted ? 'ביטול השתקת הסרטון' : 'השתקת הסרטון'} title={muted ? 'ביטול השתקה' : 'השתקה'} onClick={toggleMute}>{muted ? <VolumeX /> : <Volume2 />}</Button>
+      <input aria-label="עוצמת שמע בסרטון" title="עוצמת שמע" dir="ltr" type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} onChange={e => { const v = Number(e.target.value); if (videoRef.current) { videoRef.current.volume = v; videoRef.current.muted = v === 0; } setVolume(v); setMuted(v === 0); }} className="media-volume w-12" />
+      <Button type="button" size="icon" variant="ghost" className="h-8 w-8 shrink-0" aria-label="מסך מלא" onClick={fullscreen}><Maximize /></Button>
+    </div>
+    {error && <p role="alert" className="bg-destructive/15 p-2 text-center text-xs text-destructive" dir="rtl">{error} <button type="button" className="underline" onClick={retry}>נסו שוב</button></p>}
+  </div>;
+}
+
+function ChatAudio({ messageId, path, seconds, once, mine, state, photoUrl, onConsume }: {
+  messageId: string; path: string; seconds: number; once: boolean; mine: boolean; state?: VoiceState;
+  photoUrl: Props['photoUrl']; onConsume: (id: string) => Promise<boolean>;
+}) {
+  const [localConsumed, setLocalConsumed] = useState(false);
+  const waitingForState = once && !mine && !state;
+  const consumed = once && !mine && (localConsumed || !!state?.consumed);
+  const { url, failed, refresh, attempt } = useMediaUrl(path, photoUrl, consumed || waitingForState, once && !mine);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const positionRef = useRef(0);
+  const [playing, setPlaying] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [current, setCurrent] = useState(0);
+  const [duration, setDuration] = useState(seconds);
+  const [muted, setMuted] = useState(false);
+  const [error, setError] = useState('');
+  const [consuming, setConsuming] = useState(false);
+  const retry = () => { positionRef.current = audioRef.current?.currentTime || 0; setError(''); refresh(); };
+  const toggle = async () => {
+    const audio = audioRef.current; if (!audio || consumed || consuming || waitingForState) return;
+    try {
+      if (audio.paused) { if (audio.ended) audio.currentTime = 0; setLoading(true); await audio.play(); }
+      else audio.pause();
+      setError('');
+    } catch { setLoading(false); setError('הניגון נחסם או שההקלטה אינה נתמכת בדפדפן.'); }
+  };
+  const finish = async () => {
+    setPlaying(false); setLoading(false);
+    if (!once || mine || localConsumed) return;
+    setConsuming(true);
+    const ok = await onConsume(messageId);
+    setConsuming(false);
+    if (ok) { setLocalConsumed(true); audioRef.current?.pause(); }
+    else setError('ההאזנה הסתיימה, אך שמירת הסימון נכשלה. אשרו כדי לסיים.');
+  };
+  const confirmConsumption = async () => {
+    setConsuming(true); const ok = await onConsume(messageId); setConsuming(false);
+    if (ok) { setLocalConsumed(true); setError(''); }
+  };
+  const listened = once && mine && (state?.listenedCount || 0) > 0;
+  return <div className={`voice-message w-64 max-w-full py-1 ${once ? 'voice-once' : ''}`}>
+    <div className="flex items-center gap-2" dir="ltr">
+      <audio ref={audioRef} src={consumed ? undefined : url || undefined} preload="metadata" aria-label={`הודעה קולית, ${durationLabel(seconds)}`}
+        onPlay={() => { setPlaying(true); setLoading(false); }} onPause={() => setPlaying(false)} onEnded={finish}
+        onTimeUpdate={e => { setCurrent(e.currentTarget.currentTime); positionRef.current = e.currentTarget.currentTime; }}
+        onLoadedMetadata={e => { const a = e.currentTarget; if (Number.isFinite(a.duration)) setDuration(a.duration); if (positionRef.current > 0 && positionRef.current < a.duration) a.currentTime = positionRef.current; setLoading(false); }}
+        onCanPlay={() => setLoading(false)} onWaiting={() => setLoading(true)}
+        onError={() => { if (!consumed && attempt === 0) retry(); else if (!consumed) { setLoading(false); setError('ההקלטה לא נטענה. בדקו את החיבור ונסו שוב.'); } }} />
+      <Button type="button" size="icon" variant="ghost" className="h-9 w-9 shrink-0 rounded-full" disabled={consumed || consuming || waitingForState || !url} aria-label={consumed ? 'כבר האזנת להודעה' : waitingForState ? 'בודק סטטוס האזנה' : playing ? 'השהיית ההקלטה' : 'ניגון ההקלטה'} onClick={toggle}>
+        {consuming || loading || waitingForState ? <Loader2 className="animate-spin" /> : consumed ? <CheckCheck /> : playing ? <Pause /> : <Play className="fill-current" />}
+      </Button>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex items-center gap-1.5">
+          <MediaProgress value={current} max={duration || seconds} label="מיקום בהודעה הקולית" disabled={consumed} onSeek={v => { if (audioRef.current) audioRef.current.currentTime = v; setCurrent(v); }} />
+          <span className="shrink-0 text-[10px] tabular-nums">{durationLabel(current || seconds)}</span>
+        </div>
+        <div className="flex items-center gap-1 text-[11px] opacity-75" dir="rtl">
+          {once ? <><Ear className="h-3.5 w-3.5" /><span>{consumed ? 'האזנה חד־פעמית · כבר האזנת' : listened ? 'האזנה חד־פעמית · נשמע' : 'האזנה חד־פעמית'}</span></> : <><Mic className="h-3.5 w-3.5" /><span>הודעה קולית</span></>}
+          {once && mine && (state?.recipientCount || 1) > 1 && <span>· {state?.listenedCount || 0} מתוך {state?.recipientCount} האזינו</span>}
+        </div>
+      </div>
+      <Button type="button" size="icon" variant="ghost" className="h-9 w-9 shrink-0" disabled={consumed || !url} aria-label={muted ? 'ביטול השתקת ההקלטה' : 'השתקת ההקלטה'} title={muted ? 'ביטול השתקה' : 'השתקה'} onClick={() => { const a = audioRef.current; if (a) { a.muted = !a.muted; setMuted(a.muted); } }}>{muted ? <VolumeX /> : <Volume2 />}</Button>
+    </div>
+    {(failed || error) && !consumed && <p role="alert" className="mt-1 text-center text-xs text-destructive">{error || 'לא ניתן לטעון את ההקלטה.'} <button type="button" className="underline" onClick={error.includes('סימון') ? confirmConsumption : retry}>נסו שוב</button></p>}
   </div>;
 }
 
@@ -87,8 +221,12 @@ export function MessengerPanels(props: Props) {
   const [attachOpen, setAttachOpen] = useState(false);
   const [pendingPhoto, setPendingPhoto] = useState<{ file: File; url: string; video: boolean; seconds: number } | null>(null);
   const [recording, setRecording] = useState<{ started: number; elapsed: number } | null>(null);
+  const [voicePreview, setVoicePreview] = useState<{ blob: Blob; seconds: number; url: string } | null>(null);
+  const [voiceOnce, setVoiceOnce] = useState(false);
+  const [preparingVoice, setPreparingVoice] = useState(false);
   const recorderRef = useRef<{ rec: MediaRecorder; stream: MediaStream; chunks: Blob[]; cancel: boolean; timer: number } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<{ id: string; kind: string } | null>(null);
   const videoRef = useRef<HTMLInputElement>(null);
   const [photoCaption, setPhotoCaption] = useState('');
   const [photoError, setPhotoError] = useState('');
@@ -103,12 +241,13 @@ export function MessengerPanels(props: Props) {
     return () => query.removeEventListener('change', update);
   }, []);
   useEffect(() => () => { if (pendingPhoto) URL.revokeObjectURL(pendingPhoto.url); }, [pendingPhoto]);
+  useEffect(() => () => { if (voicePreview) URL.revokeObjectURL(voicePreview.url); }, [voicePreview]);
 
   const conversations = props.conversations.filter(c => matchesMessage(c.title, search));
   const messages = props.messages.filter(m => matchesMessage(previewText(m.content), messageSearch));
   const totalUnread = props.conversations.reduce((sum, c) => sum + c.unread, 0);
   const isGroup = props.selected?.kind === 'group';
-  const select = (id: string | null) => { setMessageSearch(''); setSearchOpen(false); setStickersOpen(false); setAttachOpen(false); props.onSelect(id); };
+  const select = (id: string | null) => { setMessageSearch(''); setSearchOpen(false); setStickersOpen(false); setAttachOpen(false); setVoicePreview(null); props.onSelect(id); };
 
   const pickFile = (file?: File) => {
     setAttachOpen(false);
@@ -116,8 +255,7 @@ export function MessengerPanels(props: Props) {
     const video = file.type.startsWith('video/');
     const problem = video ? videoProblem(file) : photoProblem(file);
     if (problem) { setPhotoError(problem); return; }
-    setPhotoError('');
-    setPhotoCaption('');
+    setPhotoError(''); setPhotoCaption('');
     setPendingPhoto({ file, url: URL.createObjectURL(file), video, seconds: 0 });
   };
   const sendPhoto = async () => {
@@ -131,23 +269,26 @@ export function MessengerPanels(props: Props) {
     if (r.rec.state !== 'inactive') r.rec.stop();
   };
   const startRecording = async () => {
-    if (recorderRef.current || props.uploading) return;
+    if (recorderRef.current || props.uploading || voicePreview) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') { setPhotoError('הדפדפן הזה לא תומך בהקלטה קולית'); return; }
     let stream: MediaStream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
     catch { setPhotoError('אין הרשאה למיקרופון. אפשרו גישה בהגדרות הדפדפן.'); return; }
-    setPhotoError('');
-    const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(t => MediaRecorder.isTypeSupported?.(t));
+    setPhotoError(''); setVoiceOnce(false);
+    const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'].find(t => MediaRecorder.isTypeSupported?.(t));
     const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
     const started = Date.now();
     const state = { rec, stream, chunks: [] as Blob[], cancel: false, timer: 0 };
     rec.ondataavailable = e => { if (e.data.size) state.chunks.push(e.data); };
-    rec.onstop = () => {
+    rec.onstop = async () => {
       stream.getTracks().forEach(t => t.stop());
       recorderRef.current = null; setRecording(null);
       if (state.cancel) return;
       const seconds = Math.min(MAX_VOICE_SECONDS, (Date.now() - started) / 1000);
-      props.onVoice(new Blob(state.chunks, { type: rec.mimeType || type || 'audio/webm' }), seconds);
+      setPreparingVoice(true);
+      const blob = await portableVoice(new Blob(state.chunks, { type: rec.mimeType || type || 'audio/webm' }));
+      setVoicePreview({ blob, seconds, url: URL.createObjectURL(blob) });
+      setPreparingVoice(false);
     };
     state.timer = window.setInterval(() => {
       const elapsed = (Date.now() - started) / 1000;
@@ -155,12 +296,22 @@ export function MessengerPanels(props: Props) {
       if (elapsed >= MAX_VOICE_SECONDS) stopRecording(false);
     }, 250);
     recorderRef.current = state;
-    rec.start();
-    setRecording({ started, elapsed: 0 });
+    rec.start(); setRecording({ started, elapsed: 0 });
+  };
+  const sendVoice = async () => {
+    if (!voicePreview || props.uploading) return;
+    if (await props.onVoice(voicePreview.blob, voicePreview.seconds, voiceOnce)) setVoicePreview(null);
   };
   useEffect(() => () => stopRecording(true), [props.selected?.id]);
 
-  const conversationView = () => <div dir="rtl" className={`min-h-0 min-w-0 flex-col md:relative md:flex ${props.selected ? 'fixed inset-0 z-50 flex h-[100dvh] md:z-auto md:h-auto' : 'hidden'}`}>
+  const animateDelete = async (id: string, kind: string) => {
+    setDeleting({ id, kind });
+    await new Promise(resolve => window.setTimeout(resolve, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 480));
+    await props.onDeleteMedia(id);
+    setDeleting(null);
+  };
+
+  const conversationView = () => <div dir="rtl" className={`conversation-view min-h-0 min-w-0 flex-col md:relative md:flex ${props.selected ? 'fixed inset-0 z-50 flex h-[100dvh] md:z-auto md:h-auto' : 'hidden'}`}>
     {props.selected ? <>
       <header className="flex min-h-16 shrink-0 items-center gap-3 border-b border-border bg-card px-3">
         <Button size="icon" variant="ghost" className="md:hidden" aria-label="חזרה לשיחות" onClick={() => select(null)}><ArrowRight /></Button>
@@ -182,6 +333,7 @@ export function MessengerPanels(props: Props) {
             const firstOfRun = newDay || previous.mine !== message.mine || previous.sender_name !== message.sender_name;
             const parsed = parseChatContent(message.content);
             const sticker = parsed.kind === 'sticker' ? findSticker(parsed.id) : undefined;
+            const isDeleting = deleting?.id === message.id;
             const meta = <span className="mt-1 flex items-center justify-end gap-1 text-[11px] opacity-70"><time dateTime={message.created_at}>{timeLabel(message.created_at)}</time>{message.mine && <CheckCheck className="h-3.5 w-3.5" aria-label="נשלח" />}</span>;
             return <div key={message.id} className="bubble-enter">
               {newDay && <div className="my-4 text-center"><span className="rounded-md bg-card px-3 py-1 text-xs text-muted-foreground shadow-sm">{dateLabel(message.created_at)}</span></div>}
@@ -189,7 +341,8 @@ export function MessengerPanels(props: Props) {
                 {sticker ? <div dir="rtl" className="flex flex-col items-end">
                   {isGroup && !message.mine && firstOfRun && <span className="mb-1 text-xs font-semibold chat-accent">{message.sender_name}</span>}
                   <StickerView sticker={sticker} />{meta}
-                </div> : <article dir="rtl" className={`bubble ${message.mine ? 'bubble-out' : 'bubble-in'} ${firstOfRun ? 'bubble-tail' : ''} max-w-[85%] px-2.5 py-1.5 md:max-w-[65%]`}>
+                </div> : <article dir="rtl" className={`bubble ${message.mine ? 'bubble-out' : 'bubble-in'} ${firstOfRun ? 'bubble-tail' : ''} ${isDeleting ? 'bubble-deleting' : ''} max-w-[85%] px-2.5 py-1.5 md:max-w-[65%]`}>
+                  {isDeleting && <span aria-hidden className="delete-flight">{deleting.kind === 'audio' ? <Mic /> : <Trash2 />}</span>}
                   {isGroup && !message.mine && firstOfRun && <p className="mb-0.5 text-xs font-semibold chat-accent">{message.sender_name}</p>}
                   {parsed.kind === 'image' ? <>
                     <ChatPhoto path={parsed.path} photoUrl={props.photoUrl} onOpen={setLightbox} />
@@ -197,10 +350,10 @@ export function MessengerPanels(props: Props) {
                   </> : parsed.kind === 'video' ? <>
                     <ChatVideo path={parsed.path} photoUrl={props.photoUrl} />
                     {parsed.caption && <p className="mt-1 whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]"><LinkifiedText text={parsed.caption} /></p>}
-                  </> : parsed.kind === 'audio' ? <ChatAudio path={parsed.path} seconds={parsed.seconds} photoUrl={props.photoUrl} />
+                  </> : parsed.kind === 'audio' ? <ChatAudio messageId={message.id} path={parsed.path} seconds={parsed.seconds} once={parsed.once} mine={message.mine} state={props.voiceStates[message.id]} photoUrl={props.photoUrl} onConsume={props.onConsumeVoice} />
                   : <p className="whitespace-pre-wrap break-words text-[15px] leading-6 [overflow-wrap:anywhere]"><LinkifiedText text={parsed.kind === 'text' ? parsed.text : 'מדבקה'} /></p>}
                   {message.mine && isMedia(parsed) ? <div className="flex items-center justify-between gap-2">
-                    <button type="button" onClick={() => setConfirmDelete(message.id)} aria-label="מחיקת המדיה לכולם" title="מחיקה לכולם" className="mt-1 rounded p-0.5 opacity-60 hover:opacity-100"><Trash2 className="h-3.5 w-3.5" /></button>{meta}
+                    <button type="button" disabled={!!deleting} onClick={() => setConfirmDelete(message.id)} aria-label="מחיקת המדיה לכולם" title="מחיקה לכולם" className={`mt-1 rounded p-0.5 opacity-60 transition-opacity hover:opacity-100 ${isDeleting ? 'delete-target' : ''}`}><Trash2 className="h-4 w-4" /></button>{meta}
                   </div> : meta}
                 </article>}
               </div>
@@ -218,20 +371,27 @@ export function MessengerPanels(props: Props) {
         </div>
       </div>}
       {photoError && <p role="alert" className="shrink-0 bg-destructive/15 px-4 py-2 text-center text-sm text-destructive">{photoError}</p>}
-      <form className="relative flex shrink-0 items-end gap-2 bg-card p-2 pb-[max(8px,env(safe-area-inset-bottom))] md:p-3" onSubmit={e => { e.preventDefault(); if (!stickersOpen && !attachOpen) props.onSend(); }}>
-        {recording ? <div role="status" className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-3xl bg-background px-3">
-          <span className="h-3 w-3 animate-pulse rounded-full bg-destructive" aria-hidden />
-          <span className="font-mono text-sm">{durationLabel(recording.elapsed)}</span>
-          <span className="flex-1 truncate text-sm text-muted-foreground">מקליט… (עד 2 דקות)</span>
+      <form className="relative flex shrink-0 items-end gap-2 bg-card p-2 pb-[max(8px,env(safe-area-inset-bottom))] md:p-3" onSubmit={e => { e.preventDefault(); if (voicePreview) sendVoice(); else if (!stickersOpen && !attachOpen && !recording) props.onSend(); }}>
+        {recording ? <div role="status" className="recording-panel flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-3xl bg-background px-3">
+          <span className="recording-bars flex h-5 items-center gap-0.5" aria-hidden><i /><i /><i /><i /></span>
+          <span className="font-mono text-sm tabular-nums">{durationLabel(recording.elapsed)}</span>
+          <button type="button" aria-pressed={voiceOnce} onClick={() => setVoiceOnce(v => !v)} className={`voice-mode-toggle ${voiceOnce ? 'voice-mode-active' : ''}`}><Ear />חד־פעמית</button>
+          <span className="hidden flex-1 truncate text-sm text-muted-foreground sm:inline">מקליט…</span>
           <Button type="button" size="icon" variant="ghost" className="rounded-full" aria-label="ביטול הקלטה" onClick={() => stopRecording(true)}><Trash2 /></Button>
-        </div> :
+        </div> : voicePreview ? <div className="voice-preview-panel flex min-h-12 min-w-0 flex-1 items-center gap-1 rounded-3xl bg-background px-2">
+          <audio src={voicePreview.url} controls preload="metadata" aria-label="תצוגה מקדימה של ההקלטה" className="h-9 min-w-0 flex-1" />
+          <button type="button" aria-pressed={voiceOnce} onClick={() => setVoiceOnce(v => !v)} className={`voice-mode-toggle ${voiceOnce ? 'voice-mode-active' : ''}`}><Ear />חד־פעמית</button>
+          <Button type="button" size="icon" variant="ghost" className="shrink-0 rounded-full" aria-label="מחיקת ההקלטה" disabled={props.uploading} onClick={() => setVoicePreview(null)}><Trash2 /></Button>
+        </div> : preparingVoice ? <div role="status" className="flex min-h-12 min-w-0 flex-1 items-center justify-center gap-2 rounded-3xl bg-background px-3 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />מכין את ההקלטה…</div> :
         <div className="flex min-w-0 flex-1 items-end gap-1 rounded-3xl bg-background px-1.5 py-1">
           <Button type="button" size="icon" variant="ghost" className="shrink-0 rounded-full" aria-label="מדבקות" aria-pressed={stickersOpen} onClick={() => { setStickersOpen(!stickersOpen); setAttachOpen(false); }}><Smile /></Button>
           <Textarea aria-label="הודעה" placeholder="הודעה" rows={1} className="max-h-36 min-h-10 resize-none border-0 bg-transparent px-1 py-2.5 focus-visible:ring-0 focus-visible:ring-offset-0" value={props.draft} onChange={e => props.onDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && window.matchMedia('(min-width: 768px)').matches) { e.preventDefault(); props.onSend(); } }} />
           <Button type="button" size="icon" variant="ghost" className="shrink-0 rounded-full" aria-label="צירוף תמונה או סרטון" aria-expanded={attachOpen} onClick={() => { setAttachOpen(!attachOpen); setStickersOpen(false); }}><Paperclip /></Button>
           <Button type="button" size="icon" variant="ghost" className="shrink-0 rounded-full" aria-label="מצלמה" onClick={() => cameraRef.current?.click()}><Camera /></Button>
         </div>}
-        {recording ? <Button type="button" size="icon" className="bg-chat-accent h-12 w-12 shrink-0 rounded-full hover:opacity-90" aria-label="שליחת הודעה קולית" title="שליחת הודעה קולית" onClick={() => stopRecording(false)}><Send /></Button>
+        {recording ? <Button type="button" size="icon" className="bg-chat-accent h-12 w-12 shrink-0 rounded-full hover:opacity-90" aria-label="סיום הקלטה" title="סיום הקלטה" onClick={() => stopRecording(false)}><Square /></Button>
+        : voicePreview ? <Button type="button" size="icon" className="bg-chat-accent h-12 w-12 shrink-0 rounded-full hover:opacity-90" aria-label="שליחת הודעה קולית" disabled={props.uploading} onClick={sendVoice}>{props.uploading ? <Loader2 className="animate-spin" /> : <Send />}</Button>
+        : preparingVoice ? <Button type="button" size="icon" className="bg-chat-accent h-12 w-12 shrink-0 rounded-full" disabled aria-label="מכין הקלטה"><Loader2 className="animate-spin" /></Button>
         : props.draft.trim() || props.sending ? <Button type="submit" size="icon" className="bg-chat-accent h-12 w-12 shrink-0 rounded-full hover:opacity-90" aria-label="שלח הודעה" title="שלח הודעה" disabled={props.sending || !props.draft.trim()}>{props.sending ? <Loader2 className="animate-spin" /> : <Send />}</Button>
         : <Button type="button" size="icon" className="bg-chat-accent h-12 w-12 shrink-0 rounded-full hover:opacity-90" aria-label="הקלטת הודעה קולית" title="הקלטת הודעה קולית" disabled={props.uploading} onClick={startRecording}>{props.uploading ? <Loader2 className="animate-spin" /> : <Mic />}</Button>}
         {attachOpen && <div className="absolute bottom-full left-16 mb-2 flex flex-col gap-1 rounded-xl border border-border bg-popover p-2 shadow-lg">
@@ -273,7 +433,7 @@ export function MessengerPanels(props: Props) {
       <Dialog open={!!pendingPhoto} onOpenChange={open => { if (!open && !props.uploading) setPendingPhoto(null); }}>
         <DialogContent dir="rtl" className="w-[calc(100%-2rem)] max-w-lg">
           <DialogTitle className="text-right">{pendingPhoto?.video ? 'שליחת סרטון' : 'שליחת תמונה'}</DialogTitle>
-          {pendingPhoto?.video && <video src={pendingPhoto.url} controls playsInline aria-label="תצוגה מקדימה של הסרטון" className="max-h-[55dvh] w-full rounded-md bg-black" onLoadedMetadata={e => { const d = e.currentTarget.duration; setPendingPhoto(p => p ? { ...p, seconds: Number.isFinite(d) ? d : 0 } : p); }} />}
+          {pendingPhoto?.video && <video src={pendingPhoto.url} controls playsInline aria-label="תצוגה מקדימה של הסרטון" className="max-h-[55dvh] w-full rounded-md bg-background" onLoadedMetadata={e => { const d = e.currentTarget.duration; setPendingPhoto(p => p ? { ...p, seconds: Number.isFinite(d) ? d : 0 } : p); }} />}
           {pendingPhoto && !pendingPhoto.video && <img src={pendingPhoto.url} alt="תצוגה מקדימה של התמונה" className="max-h-[55dvh] w-full rounded-md object-contain" />}
           <Input aria-label="כיתוב" placeholder="הוספת כיתוב (לא חובה)" value={photoCaption} maxLength={500} onChange={e => setPhotoCaption(e.target.value)} disabled={props.uploading} />
           {props.uploading && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{pendingPhoto?.video ? 'מעלה את הסרטון…' : 'מעלה את התמונה…'}<span className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"><span className="block h-full w-1/2 animate-pulse rounded-full bg-chat-accent" /></span></div>}
@@ -288,7 +448,7 @@ export function MessengerPanels(props: Props) {
           <AlertDialogHeader><AlertDialogTitle className="text-right">למחוק את המדיה לכולם?</AlertDialogTitle>
             <AlertDialogDescription className="text-right">הקובץ יימחק לצמיתות מהשיחה אצל כל המשתתפים ולא ניתן יהיה לשחזר אותו.</AlertDialogDescription></AlertDialogHeader>
           <AlertDialogFooter className="gap-2 sm:justify-start">
-            <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => { if (confirmDelete) props.onDeleteMedia(confirmDelete); setConfirmDelete(null); }}>מחיקה</AlertDialogAction>
+            <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => { const id = confirmDelete; const message = props.messages.find(m => m.id === id); setConfirmDelete(null); if (id && message) animateDelete(id, parseChatContent(message.content).kind); }}>מחיקה</AlertDialogAction>
             <AlertDialogCancel>ביטול</AlertDialogCancel>
           </AlertDialogFooter>
         </AlertDialogContent>

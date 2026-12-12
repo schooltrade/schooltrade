@@ -695,6 +695,86 @@ All colors MUST be HSL.
 .bubble-enter { animation: bubble-in 220ms ease-out both; }
 @media (prefers-reduced-motion: reduce) { .sticker-pop, .bubble-enter { animation: none; } }
 
+.media-progress, .media-volume {
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(to right, hsl(var(--chat-accent)) var(--media-progress, 0%), hsl(var(--muted)) var(--media-progress, 0%));
+  cursor: pointer;
+}
+.media-progress::-webkit-slider-thumb, .media-volume::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: hsl(var(--chat-accent));
+  box-shadow: 0 1px 4px hsl(var(--background) / .45);
+}
+.media-progress::-moz-range-thumb, .media-volume::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 999px;
+  background: hsl(var(--chat-accent));
+}
+.media-progress:disabled { cursor: default; opacity: .55; }
+.media-volume { --media-progress: 100%; }
+.video-message:fullscreen { display: flex; max-width: none; flex-direction: column; justify-content: center; background: hsl(var(--background)); }
+.video-message:fullscreen video { max-height: calc(100dvh - 64px); }
+.voice-once .media-progress { --chat-accent: 173 62% 52%; }
+.voice-mode-toggle {
+  display: inline-flex;
+  min-height: 32px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  padding: 4px 9px;
+  color: hsl(var(--muted-foreground));
+  font-size: 11px;
+  transition: background-color 180ms ease, color 180ms ease, transform 180ms ease;
+}
+.voice-mode-toggle svg { width: 14px; height: 14px; }
+.voice-mode-toggle.voice-mode-active { background: hsl(var(--chat-accent) / .16); color: hsl(var(--chat-accent)); }
+.voice-mode-toggle:active { transform: scale(.96); }
+.recording-panel, .voice-preview-panel { animation: recording-panel-in 240ms cubic-bezier(.22,1,.36,1) both; }
+.recording-bars i { display: block; width: 3px; height: 8px; border-radius: 3px; background: hsl(var(--destructive)); animation: recording-bar 900ms ease-in-out infinite alternate; }
+.recording-bars i:nth-child(2) { animation-delay: -450ms; }
+.recording-bars i:nth-child(3) { animation-delay: -200ms; }
+.recording-bars i:nth-child(4) { animation-delay: -650ms; }
+.conversation-view { animation: conversation-enter 260ms cubic-bezier(.22,1,.36,1) both; }
+.bubble-deleting { animation: bubble-delete 480ms cubic-bezier(.55,.06,.68,.19) both; pointer-events: none; }
+.delete-flight {
+  position: absolute;
+  z-index: 5;
+  left: 22px;
+  bottom: 24px;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 999px;
+  background: hsl(var(--chat-accent));
+  color: hsl(var(--background));
+  animation: microphone-to-trash 480ms cubic-bezier(.55,.06,.68,.19) both;
+}
+.delete-flight svg { width: 16px; height: 16px; }
+.delete-target { color: hsl(var(--destructive)); animation: trash-receive 480ms ease-out both; }
+@keyframes recording-bar { from { height: 5px; opacity: .55; } to { height: 20px; opacity: 1; } }
+@keyframes recording-panel-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes conversation-enter { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
+@keyframes microphone-to-trash {
+  0% { opacity: 0; transform: translate(80px, -24px) scale(.75); }
+  25% { opacity: 1; transform: translate(65px, -48px) scale(1.08); }
+  100% { opacity: 0; transform: translate(0, 0) scale(.25) rotate(-18deg); }
+}
+@keyframes bubble-delete { 0%, 58% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: translateY(-8px) scale(.94); } }
+@keyframes trash-receive { 0%, 65% { transform: scale(1); } 82% { transform: scale(1.35) rotate(-10deg); } 100% { transform: scale(1); } }
+@media (max-width: 380px) { .media-volume { display: none; } .voice-mode-toggle { padding-inline: 6px; font-size: 10px; } }
+@media (prefers-reduced-motion: reduce) {
+  .recording-panel, .voice-preview-panel, .recording-bars i, .conversation-view, .bubble-deleting, .delete-flight, .delete-target { animation: none; }
+}
+
 /* Christmas event: midnight winter glass, warm metal, ice and pine. */
 :root {
   --christmas-night: 220 58% 8%;

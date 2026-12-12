@@ -1,8 +1,11 @@
 # Schooltrade major update
 
 ## December 12 scope
-- [ ] Add video and voice messages to the existing private and group chats, including previews, recording controls, playback and failure handling (user chose to wait for secure sign-in).
-- [ ] Add persistent deletion for a user's own photo/video messages with confirmation and subtle animations; add delete-for-everyone only where safely authorized (waiting for secure sign-in). → DONE Dec 12 via chat-media gateway
+- [x] Add video and voice messages to the existing private and group chats, including previews, recording controls, playback and failure handling through the participant-checked media gateway.
+- [x] Add persistent deletion for a user's own photo/video/voice messages with confirmation, consistent trash controls and microphone-to-trash animation.
+- [x] Fix the CSP media-src root cause that blocked real signed audio/video URLs; add compatible voice encoding, refreshed URLs, playback errors, seek, volume, mute and fullscreen controls.
+- [x] Add backend per-recipient listen-once voice receipts, independent group states, sender listened status and refresh/device persistence.
+- [x] Verify real sender/recipient audio and video, normal replay, two-recipient listen-once behavior, recording, deletion, desktop and emulated mobile layouts. Physical iPhone Safari remains untested.
 - [x] Diagnose and fix Runner asset loading, invisible coins, inverted train ramps and post-death animation state without changing gameplay or rewards.
 - [x] Run 23 focused tests plus real desktop/mobile-sized gameplay checks; verify coins, ramp interaction, death/restart, local assets and console/network behavior. Physical-device, long-run memory and chat media checks remain unverified by choice/design.
 

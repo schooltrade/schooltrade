@@ -64,6 +64,13 @@
       "when": 1797077701834,
       "tag": "0008_close_chat_media_storage",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797078554927,
+      "tag": "0009_add_listen_once_voice_receipts",
+      "breakpoints": true
     }
   ]
 }

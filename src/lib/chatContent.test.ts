@@ -28,8 +28,13 @@ const apath = "chat/11111111-1111-4111-8111-111111111111/44444444-4444-4444-8444
 test("a sent video keeps its length and caption", () => {
   expect(parseChatContent(videoContent(vpath, 12.4, "טיול"))).toEqual({ kind: "video", path: vpath, seconds: 12, caption: "טיול" });
 });
-test("a voice message keeps its length", () => {
-  expect(parseChatContent(audioContent(apath, 65))).toEqual({ kind: "audio", path: apath, seconds: 65 });
+test("a voice message keeps its length and old recordings remain replayable", () => {
+  expect(parseChatContent(audioContent(apath, 65))).toEqual({ kind: "audio", path: apath, seconds: 65, once: false });
+});
+test("listen-once is part of the voice message, not only a frontend state", () => {
+  expect(parseChatContent(audioContent(apath, 8, true))).toEqual({ kind: "audio", path: apath, seconds: 8, once: true });
+  const legacy = parseChatContent("[[aud:chat/11111111-1111-4111-8111-111111111111/44444444-4444-4444-8444-444444444444.webm|8]]");
+  expect(legacy.kind === "audio" && legacy.once).toBe(false);
 });
 test("media pointing outside chat storage stays text", () => {
   expect(parseChatContent("[[vid:https://evil.example/a.mp4|3]]").kind).toBe("text");
