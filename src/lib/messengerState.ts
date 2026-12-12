@@ -1,4 +1,18 @@
+import { DELETED_CONTENT } from './chatContent';
+
 export interface TimelineEntry { id: string; created_at: string }
+
+export type DeleteScope = 'me' | 'everyone';
+
+export function applyMessageDeletion<T extends TimelineEntry & { content: string }>(current: T[], id: string, scope: DeleteScope): T[] {
+  if (scope === 'me') return current.filter(message => message.id !== id);
+  return current.map(message => message.id === id ? { ...message, content: DELETED_CONTENT } : message);
+}
+
+export function withoutHiddenMessages<T extends TimelineEntry>(messages: T[], hiddenIds: string[]): T[] {
+  const hidden = new Set(hiddenIds);
+  return messages.filter(message => !hidden.has(message.id));
+}
 
 export function mergeTimeline<T extends TimelineEntry>(current: T[], incoming: T[]): T[] {
   const byId = new Map(current.map(message => [message.id, message]));

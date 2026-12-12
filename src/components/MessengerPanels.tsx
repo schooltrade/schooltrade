@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, Camera, CheckCheck, Ear, Film, Image as ImageIcon, Info, Loader2, Maximize, MessageCircle, Mic, Paperclip, Pause, PenSquare, Play, RotateCcw, Search, Send, Smile, Square, Trash2, Users, Volume2, VolumeX, X } from 'lucide-react';
+import { ArrowRight, Ban, Camera, CheckCheck, Copy, Ear, Film, Image as ImageIcon, Info, Loader2, Maximize, MessageCircle, Mic, MoreVertical, Paperclip, Pause, PenSquare, Play, RotateCcw, Search, Send, Smile, Square, Trash2, Users, Volume2, VolumeX, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { LinkifiedText } from '@/components/LinkifiedText';
-import { matchesMessage } from '@/lib/messengerState';
-import { MAX_VOICE_SECONDS, durationLabel, isMedia, parseChatContent, photoProblem, previewText, videoProblem } from '@/lib/chatContent';
+import { matchesMessage, type DeleteScope } from '@/lib/messengerState';
+import { MAX_VOICE_SECONDS, durationLabel, parseChatContent, photoProblem, previewText, videoProblem } from '@/lib/chatContent';
 import { portableVoice } from '@/lib/audioRecording';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { STICKER_CATEGORIES, findSticker, type Sticker } from '@/lib/stickers';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
 export interface Conversation {
   id: string; kind: 'dm' | 'group'; title: string; avatar: string;
@@ -28,7 +29,8 @@ interface Props {
   onDraft: (draft: string) => void; onSend: () => void; onSticker: (id: string) => void;
   onPhoto: (file: File, caption: string, seconds: number) => Promise<boolean>;
   onVoice: (blob: Blob, seconds: number, once: boolean) => Promise<boolean>;
-  onDeleteMedia: (messageId: string) => Promise<void>; onSound: () => void; onInfo: () => void;
+  onDeleteMessage: (messageId: string, scope: DeleteScope) => Promise<void>;
+  canDeleteAny: boolean; onSound: () => void; onInfo: () => void;
   photoUrl: (path: string, force?: boolean) => Promise<string | null>;
   voiceStates: Record<string, VoiceState>;
   onConsumeVoice: (messageId: string) => Promise<boolean>;
@@ -41,7 +43,7 @@ const listTime = (date: string) => {
 };
 
 function Avatar({ value, group, size = 'h-12 w-12' }: { value: string; group?: boolean; size?: string }) {
-  return <span aria-hidden className={`flex ${size} shrink-0 items-center justify-center rounded-full ${group ? 'bg-secondary text-2xl' : 'bg-primary/20 text-lg font-semibold text-primary'}`}>{value}</span>;
+  return <span aria-hidden className={`chat-avatar flex ${size} shrink-0 items-center justify-center rounded-full ${group ? 'bg-secondary text-2xl' : 'bg-primary/20 text-lg font-semibold text-primary'}`}>{value}</span>;
 }
 
 export function StickerView({ sticker, small }: { sticker: Sticker; small?: boolean }) {
@@ -197,6 +199,9 @@ function ChatAudio({ messageId, path, seconds, once, mine, state, photoUrl, onCo
         {consuming || loading || waitingForState ? <Loader2 className="animate-spin" /> : consumed ? <CheckCheck /> : playing ? <Pause /> : <Play className="fill-current" />}
       </Button>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className={`voice-waveform ${playing ? 'is-playing' : ''}`} aria-hidden>
+          {[8, 13, 18, 10, 16, 21, 12, 18, 9, 15, 20, 11, 17, 13, 8, 16, 19, 10, 14, 8].map((height, index) => <i key={index} style={{ height, animationDelay: `${index * -45}ms` }} />)}
+        </div>
         <div className="flex items-center gap-1.5">
           <MediaProgress value={current} max={duration || seconds} label="מיקום בהודעה הקולית" disabled={consumed} onSeek={v => { if (audioRef.current) audioRef.current.currentTime = v; setCurrent(v); }} />
           <span className="shrink-0 text-[10px] tabular-nums">{durationLabel(current || seconds)}</span>
@@ -214,6 +219,7 @@ function ChatAudio({ messageId, path, seconds, once, mine, state, photoUrl, onCo
 
 export function MessengerPanels(props: Props) {
   const [search, setSearch] = useState('');
+  const [conversationFilter, setConversationFilter] = useState<'all' | 'unread' | 'groups'>('all');
   const [messageSearch, setMessageSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [stickersOpen, setStickersOpen] = useState(false);
@@ -226,7 +232,8 @@ export function MessengerPanels(props: Props) {
   const [preparingVoice, setPreparingVoice] = useState(false);
   const recorderRef = useRef<{ rec: MediaRecorder; stream: MediaStream; chunks: Blob[]; cancel: boolean; timer: number } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState<{ id: string; kind: string } | null>(null);
+  const [deleting, setDeleting] = useState<{ id: string; kind: string; scope: DeleteScope } | null>(null);
+  const endRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLInputElement>(null);
   const [photoCaption, setPhotoCaption] = useState('');
   const [photoError, setPhotoError] = useState('');
@@ -243,8 +250,12 @@ export function MessengerPanels(props: Props) {
   useEffect(() => () => { if (pendingPhoto) URL.revokeObjectURL(pendingPhoto.url); }, [pendingPhoto]);
   useEffect(() => () => { if (voicePreview) URL.revokeObjectURL(voicePreview.url); }, [voicePreview]);
 
-  const conversations = props.conversations.filter(c => matchesMessage(c.title, search));
+  const conversations = props.conversations.filter(c => matchesMessage(c.title, search)
+    && (conversationFilter === 'all' || (conversationFilter === 'unread' ? c.unread > 0 : c.kind === 'group')));
   const messages = props.messages.filter(m => matchesMessage(previewText(m.content), messageSearch));
+  useEffect(() => {
+    if (!messageSearch && !props.loading) endRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [props.selected?.id, messages.length, messageSearch, props.loading]);
   const totalUnread = props.conversations.reduce((sum, c) => sum + c.unread, 0);
   const isGroup = props.selected?.kind === 'group';
   const select = (id: string | null) => { setMessageSearch(''); setSearchOpen(false); setStickersOpen(false); setAttachOpen(false); setVoicePreview(null); props.onSelect(id); };
@@ -304,14 +315,15 @@ export function MessengerPanels(props: Props) {
   };
   useEffect(() => () => stopRecording(true), [props.selected?.id]);
 
-  const animateDelete = async (id: string, kind: string) => {
-    setDeleting({ id, kind });
-    await new Promise(resolve => window.setTimeout(resolve, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 480));
-    await props.onDeleteMedia(id);
+  const animateDelete = async (id: string, kind: string, scope: DeleteScope) => {
+    setDeleting({ id, kind, scope });
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    await new Promise(resolve => window.setTimeout(resolve, reduced ? 0 : scope === 'everyone' ? 480 : 240));
+    await props.onDeleteMessage(id, scope);
     setDeleting(null);
   };
 
-  const conversationView = () => <div dir="rtl" className={`conversation-view min-h-0 min-w-0 flex-col md:relative md:flex ${props.selected ? 'fixed inset-0 z-50 flex h-[100dvh] md:z-auto md:h-auto' : 'hidden'}`}>
+  const conversationView = () => <div key={props.selected?.id || 'empty'} dir="rtl" className={`conversation-view min-h-0 min-w-0 flex-col md:relative md:flex ${props.selected ? 'fixed inset-0 z-50 flex h-[100dvh] md:z-auto md:h-auto' : 'hidden'}`}>
     {props.selected ? <>
       <header className="flex min-h-16 shrink-0 items-center gap-3 border-b border-border bg-card px-3">
         <Button size="icon" variant="ghost" className="md:hidden" aria-label="חזרה לשיחות" onClick={() => select(null)}><ArrowRight /></Button>
@@ -334,32 +346,52 @@ export function MessengerPanels(props: Props) {
             const parsed = parseChatContent(message.content);
             const sticker = parsed.kind === 'sticker' ? findSticker(parsed.id) : undefined;
             const isDeleting = deleting?.id === message.id;
-            const meta = <span className="mt-1 flex items-center justify-end gap-1 text-[11px] opacity-70"><time dateTime={message.created_at}>{timeLabel(message.created_at)}</time>{message.mine && <CheckCheck className="h-3.5 w-3.5" aria-label="נשלח" />}</span>;
-            return <div key={message.id} className="bubble-enter">
-              {newDay && <div className="my-4 text-center"><span className="rounded-md bg-card px-3 py-1 text-xs text-muted-foreground shadow-sm">{dateLabel(message.created_at)}</span></div>}
-              <div className={`flex ${message.mine ? 'justify-end' : 'justify-start'} ${firstOfRun ? 'mt-2' : 'mt-0.5'}`} dir="ltr">
+            const canDeleteEveryone = parsed.kind !== 'deleted' && (message.mine || props.canDeleteAny);
+            const copyText = parsed.kind === 'text' ? parsed.text : (parsed.kind === 'image' || parsed.kind === 'video') ? parsed.caption : '';
+            const actionMenu = <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" disabled={!!deleting} className="message-action-trigger" aria-label="פעולות להודעה" title="פעולות להודעה"><MoreVertical /></button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent style={{ direction: 'rtl' }} align={message.mine ? 'start' : 'end'} sideOffset={6} className="message-action-menu min-w-56">
+                {copyText && <DropdownMenuItem className="min-h-11 gap-3" onSelect={() => { void navigator.clipboard?.writeText(copyText); }}>
+                  <Copy className="h-4 w-4" /><span>העתקת טקסט</span>
+                </DropdownMenuItem>}
+                <DropdownMenuItem className="min-h-11 gap-3" disabled={!!deleting} onSelect={() => { void animateDelete(message.id, parsed.kind, 'me'); }}>
+                  <Trash2 className="h-4 w-4" /><span>מחיקה אצלי</span>
+                </DropdownMenuItem>
+                {canDeleteEveryone && <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem className="min-h-11 gap-3 text-destructive focus:text-destructive" disabled={!!deleting} onSelect={() => setConfirmDelete(message.id)}>
+                    <Trash2 className="h-4 w-4" /><span>מחיקה אצל כולם</span>
+                  </DropdownMenuItem>
+                </>}
+              </DropdownMenuContent>
+            </DropdownMenu>;
+            const meta = <span className="message-meta mt-1 flex items-center justify-end gap-1 text-[11px] opacity-70">{actionMenu}<time dateTime={message.created_at}>{timeLabel(message.created_at)}</time>{message.mine && <CheckCheck className="h-3.5 w-3.5" aria-label="נשלח" />}</span>;
+            return <div key={message.id} className="bubble-enter message-enter" data-message-id={message.id}>
+              {newDay && <div className="chat-day-divider my-4 text-center"><span className="rounded-md bg-card px-3 py-1 text-xs text-muted-foreground shadow-sm">{dateLabel(message.created_at)}</span></div>}
+              <div className={`message-row flex ${message.mine ? 'justify-end' : 'justify-start'} ${firstOfRun ? 'mt-2' : 'mt-0.5'}`} dir="ltr">
                 {sticker ? <div dir="rtl" className="flex flex-col items-end">
                   {isGroup && !message.mine && firstOfRun && <span className="mb-1 text-xs font-semibold chat-accent">{message.sender_name}</span>}
                   <StickerView sticker={sticker} />{meta}
-                </div> : <article dir="rtl" className={`bubble ${message.mine ? 'bubble-out' : 'bubble-in'} ${firstOfRun ? 'bubble-tail' : ''} ${isDeleting ? 'bubble-deleting' : ''} max-w-[85%] px-2.5 py-1.5 md:max-w-[65%]`}>
+                </div> : <article dir="rtl" data-deleted={parsed.kind === 'deleted'} className={`bubble ${message.mine ? 'bubble-out' : 'bubble-in'} ${firstOfRun ? 'bubble-tail' : ''} ${isDeleting ? 'bubble-deleting' : ''} ${parsed.kind === 'deleted' ? 'bubble-deleted' : ''} max-w-[85%] px-2.5 py-1.5 md:max-w-[65%]`}>
                   {isDeleting && <span aria-hidden className="delete-flight">{deleting.kind === 'audio' ? <Mic /> : <Trash2 />}</span>}
                   {isGroup && !message.mine && firstOfRun && <p className="mb-0.5 text-xs font-semibold chat-accent">{message.sender_name}</p>}
-                  {parsed.kind === 'image' ? <>
+                  {parsed.kind === 'deleted' ? <p className="flex items-center gap-2 py-1 text-sm italic opacity-75"><Ban className="h-4 w-4 shrink-0" />הודעה זו נמחקה</p>
+                  : parsed.kind === 'image' ? <div className="chat-media-layout">
                     <ChatPhoto path={parsed.path} photoUrl={props.photoUrl} onOpen={setLightbox} />
                     {parsed.caption && <p className="mt-1 whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]"><LinkifiedText text={parsed.caption} /></p>}
-                  </> : parsed.kind === 'video' ? <>
+                  </div> : parsed.kind === 'video' ? <div className="chat-media-layout">
                     <ChatVideo path={parsed.path} photoUrl={props.photoUrl} />
                     {parsed.caption && <p className="mt-1 whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]"><LinkifiedText text={parsed.caption} /></p>}
-                  </> : parsed.kind === 'audio' ? <ChatAudio messageId={message.id} path={parsed.path} seconds={parsed.seconds} once={parsed.once} mine={message.mine} state={props.voiceStates[message.id]} photoUrl={props.photoUrl} onConsume={props.onConsumeVoice} />
+                  </div> : parsed.kind === 'audio' ? <ChatAudio messageId={message.id} path={parsed.path} seconds={parsed.seconds} once={parsed.once} mine={message.mine} state={props.voiceStates[message.id]} photoUrl={props.photoUrl} onConsume={props.onConsumeVoice} />
                   : <p className="whitespace-pre-wrap break-words text-[15px] leading-6 [overflow-wrap:anywhere]"><LinkifiedText text={parsed.kind === 'text' ? parsed.text : 'מדבקה'} /></p>}
-                  {message.mine && isMedia(parsed) ? <div className="flex items-center justify-between gap-2">
-                    <button type="button" disabled={!!deleting} onClick={() => setConfirmDelete(message.id)} aria-label="מחיקת המדיה לכולם" title="מחיקה לכולם" className={`mt-1 rounded p-0.5 opacity-60 transition-opacity hover:opacity-100 ${isDeleting ? 'delete-target' : ''}`}><Trash2 className="h-4 w-4" /></button>{meta}
-                  </div> : meta}
+                  {meta}
                 </article>}
               </div>
             </div>;
           })}
-          <div ref={node => { if (node && !messageSearch) node.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }} />
+          <div ref={endRef} />
         </>}
       </div>
       {stickersOpen && <div className="max-h-72 shrink-0 border-t border-border bg-card" role="dialog" aria-label="מדבקות">
@@ -418,13 +450,16 @@ export function MessengerPanels(props: Props) {
           </div>
         </header>
         <div className="relative mx-3 mb-2"><Search className="pointer-events-none absolute right-3 top-3 h-4 w-4 text-muted-foreground" /><Input aria-label="חיפוש שיחות" placeholder="חיפוש" className="rounded-full border-0 bg-background pr-10" value={search} onChange={e => setSearch(e.target.value)} /></div>
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="conversation-filters mx-3 mb-2 flex gap-1 rounded-full bg-background p-1" role="tablist" aria-label="סינון שיחות">
+          {([['all', 'הכל'], ['unread', 'לא נקראו'], ['groups', 'קבוצות']] as const).map(([value, label]) => <button key={value} type="button" role="tab" aria-selected={conversationFilter === value} className="conversation-filter" onClick={() => setConversationFilter(value)}>{label}</button>)}
+        </div>
+        <div className="conversation-list min-h-0 flex-1 overflow-y-auto">
           {conversations.length === 0 && <div className="flex flex-col items-center gap-3 px-5 py-16 text-muted-foreground"><MessageCircle className="h-10 w-10" /><p>{search ? 'לא נמצאו שיחות' : 'אין שיחות עדיין'}</p>{!search && <div className="flex gap-2"><Button variant="outline" onClick={props.onNewChat}>שיחה חדשה</Button><Button variant="outline" onClick={props.onNewGroup}>קבוצה חדשה</Button></div>}</div>}
-          {conversations.map(c => <button type="button" key={c.id} onClick={() => select(c.id)} aria-label={`פתח שיחה עם ${c.title}`} aria-pressed={props.selected?.id === c.id} className={`flex h-[72px] w-full items-center gap-3 px-3 text-right transition-colors hover:bg-secondary ${props.selected?.id === c.id ? 'bg-secondary' : ''}`}>
+          {conversations.map(c => <button type="button" key={c.id} onClick={() => select(c.id)} aria-label={`פתח שיחה עם ${c.title}`} aria-pressed={props.selected?.id === c.id} className={`conversation-item flex h-[76px] w-full items-center gap-3 px-3 text-right transition-colors hover:bg-secondary ${props.selected?.id === c.id ? 'bg-secondary' : ''}`}>
             <Avatar value={c.avatar} group={c.kind === 'group'} />
             <span className="flex h-full min-w-0 flex-1 flex-col justify-center gap-0.5 border-b border-border/60">
               <span className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate font-semibold">{c.title}</span><span className={`shrink-0 text-xs ${c.unread ? 'chat-accent font-semibold' : 'text-muted-foreground'}`}>{listTime(c.lastAt)}</span></span>
-              <span className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{c.subtitle || (c.kind === 'group' ? 'קבוצה' : 'שיחה פרטית')}</span>{c.unread > 0 && <span className="bg-chat-accent min-w-5 rounded-full px-1.5 text-center text-xs font-bold leading-5">{c.unread}</span>}</span>
+              <span className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{c.subtitle || (c.kind === 'group' ? 'קבוצה' : 'שיחה פרטית')}</span>{c.unread > 0 && <span className="unread-pill bg-chat-accent min-w-5 rounded-full px-1.5 text-center text-xs font-bold leading-5">{c.unread}</span>}</span>
             </span>
           </button>)}
         </div>
@@ -445,10 +480,10 @@ export function MessengerPanels(props: Props) {
       </Dialog>
       <AlertDialog open={!!confirmDelete} onOpenChange={open => { if (!open) setConfirmDelete(null); }}>
         <AlertDialogContent dir="rtl">
-          <AlertDialogHeader><AlertDialogTitle className="text-right">למחוק את המדיה לכולם?</AlertDialogTitle>
-            <AlertDialogDescription className="text-right">הקובץ יימחק לצמיתות מהשיחה אצל כל המשתתפים ולא ניתן יהיה לשחזר אותו.</AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogHeader><AlertDialogTitle className="text-right">למחוק את ההודעה אצל כולם?</AlertDialogTitle>
+            <AlertDialogDescription className="text-right">במקום ההודעה יוצג סימון מחיקה אצל כל המשתתפים. מדיה מקושרת תימחק לצמיתות אם אין הודעה אחרת שמשתמשת בה. לא ניתן לשחזר את הפעולה.</AlertDialogDescription></AlertDialogHeader>
           <AlertDialogFooter className="gap-2 sm:justify-start">
-            <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => { const id = confirmDelete; const message = props.messages.find(m => m.id === id); setConfirmDelete(null); if (id && message) animateDelete(id, parseChatContent(message.content).kind); }}>מחיקה</AlertDialogAction>
+            <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => { const id = confirmDelete; const message = props.messages.find(m => m.id === id); setConfirmDelete(null); if (id && message) void animateDelete(id, parseChatContent(message.content).kind, 'everyone'); }}>מחיקה אצל כולם</AlertDialogAction>
             <AlertDialogCancel>ביטול</AlertDialogCancel>
           </AlertDialogFooter>
         </AlertDialogContent>

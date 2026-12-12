@@ -1,8 +1,13 @@
 /// <reference types="bun" />
 import { expect, test } from "bun:test";
-import { audioContent, audioProblem, imageContent, parseChatContent, photoProblem, stickerContent, videoContent, videoProblem } from "./chatContent";
+import { audioContent, audioProblem, DELETED_CONTENT, imageContent, parseChatContent, photoProblem, previewText, stickerContent, videoContent, videoProblem } from "./chatContent";
 
 const path = "chat/11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222.jpg";
+
+test("deleted messages render as placeholders rather than media or text", () => {
+  expect(parseChatContent(DELETED_CONTENT)).toEqual({ kind: "deleted" });
+  expect(previewText(DELETED_CONTENT)).toBe("הודעה זו נמחקה");
+});
 
 test("a sent sticker is shown as a sticker", () => {
   expect(parseChatContent(stickerContent("good-luck"))).toEqual({ kind: "sticker", id: "good-luck" });

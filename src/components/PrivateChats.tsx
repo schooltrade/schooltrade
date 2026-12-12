@@ -2,7 +2,7 @@ import { participantChats } from "@/lib/chatAccess";
 import { filterContent } from "@/lib/security";
 import { MessengerPanels, type Conversation, type MessengerMessage, type VoiceState } from "@/components/MessengerPanels";
 import { CreateGroupDialog, GroupInfoDialog, type GroupMember, type PickUser } from "@/components/GroupDialogs";
-import { mergeTimeline } from "@/lib/messengerState";
+import { applyMessageDeletion, mergeTimeline, withoutHiddenMessages, type DeleteScope } from "@/lib/messengerState";
 import { audioContent, audioProblem, baseType, imageContent, parseChatContent, photoProblem, previewText, stickerContent, videoContent, videoProblem } from "@/lib/chatContent";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -64,6 +64,7 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
   const [showInfo, setShowInfo] = useState(false);
   const [members, setMembers] = useState<GroupMember[]>([]);
   const [voiceStates, setVoiceStates] = useState<Record<string, VoiceState>>({});
+  const [deleteAny, setDeleteAny] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const sendingRef = useRef(false);
   const activeRef = useRef<string | null>(null);
@@ -147,6 +148,9 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
     setLoadingMessages(true);
     try {
       const [kind, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+      const hiddenRequest = media({ action: "hidden", convo: id })
+        .then(result => ({ ...result, unavailable: false }))
+        .catch(() => ({ messageIds: [] as string[], unavailable: true }));
       let rows: MessengerMessage[] = [];
       if (kind === "dm") {
         const { data, error } = await supabase.from("private_messages").select("*").eq("chat_id", id).order("created_at", { ascending: true });
@@ -158,11 +162,14 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
         rows = ((data || []) as { id: string; sender_name: string; is_mine: boolean; content: string; created_at: string }[])
           .map(m => ({ id: m.id, sender_name: m.sender_name, mine: m.is_mine, content: m.content, created_at: m.created_at }));
       }
-      if (activeRef.current === key && req === requestRef.current) setMessages(prev => mergeTimeline(prev, rows));
+      const hidden = await hiddenRequest;
+      if (hidden.unavailable) { fail("לא ניתן לטעון את ההודעות כרגע. נסו שוב."); return; }
+      rows = withoutHiddenMessages(rows, hidden.messageIds || []);
+      if (activeRef.current === key && req === requestRef.current) setMessages(prev => withoutHiddenMessages(mergeTimeline(prev, rows), hidden.messageIds || []));
     } finally {
       if (req === requestRef.current) setLoadingMessages(false);
     }
-  }, [userCode]);
+  }, [userCode, media]);
 
   const loadVoiceStates = useCallback(async (rows: MessengerMessage[], key: string) => {
     const messageIds = rows.filter(m => { const c = parseChatContent(m.content); return c.kind === "audio" && c.once; }).map(m => m.id);
@@ -188,16 +195,22 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
     activeRef.current = selectedKey;
     setMessages([]);
     setMembers([]);
+    setDeleteAny(false);
     if (groupChannelRef.current) { supabase.removeChannel(groupChannelRef.current); groupChannelRef.current = null; }
     if (!selectedKey) return;
     loadMessages(selectedKey);
     markRead(selectedKey);
+    const conversationId = selectedKey.slice(selectedKey.indexOf(":") + 1);
+    media({ action: "permissions", convo: conversationId })
+      .then(result => { if (activeRef.current === selectedKey) setDeleteAny(!!result?.deleteAny); })
+      .catch(() => { /* Senders can always delete their own messages. */ });
     if (selectedKey.startsWith("group:")) {
       const gid = selectedKey.slice(6);
       groupMembersLoad(gid);
       // Groups use a ping-only broadcast: members re-fetch through the membership-checked function.
       const channel = supabase.channel(`group-chat-${gid}`)
-        .on("broadcast", { event: "deleted" }, ({ payload }) => { if (activeRef.current === selectedKey) setMessages(prev => prev.filter(m => m.id !== payload?.id)); })
+        .on("broadcast", { event: "deleted" }, ({ payload }) => { if (activeRef.current === selectedKey) setMessages(prev => applyMessageDeletion(prev, String(payload?.id || ""), "everyone")); })
+        .on("broadcast", { event: "hidden" }, ({ payload }) => { if (activeRef.current === selectedKey && payload?.code === userCode) setMessages(prev => applyMessageDeletion(prev, String(payload?.id || ""), "me")); })
         .on("broadcast", { event: "new" }, () => { if (activeRef.current === selectedKey) { loadMessages(selectedKey); markRead(selectedKey); } loadGroups(); })
         .subscribe(status => setConnected(status === "SUBSCRIBED"));
       groupChannelRef.current = channel;
@@ -210,10 +223,13 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
   useEffect(() => {
     if (!selectedKey?.startsWith("dm:")) return;
     const channel = supabase.channel(`dm-chat-${selectedKey.slice(3)}`)
-      .on("broadcast", { event: "deleted" }, ({ payload }) => { if (activeRef.current === selectedKey) setMessages(prev => prev.filter(m => m.id !== payload?.id)); })
+      .on("broadcast", { event: "deleted" }, ({ payload }) => { if (activeRef.current === selectedKey) setMessages(prev => applyMessageDeletion(prev, String(payload?.id || ""), "everyone")); })
+      .on("broadcast", { event: "hidden" }, ({ payload }) => { if (activeRef.current === selectedKey && payload?.code === userCode) setMessages(prev => applyMessageDeletion(prev, String(payload?.id || ""), "me")); })
+      .on("broadcast", { event: "new" }, () => { if (activeRef.current === selectedKey) { loadMessages(selectedKey); markRead(selectedKey); } loadChats(); })
       .subscribe();
     dmChannelRef.current = channel;
-    return () => { supabase.removeChannel(channel); dmChannelRef.current = null; };
+    const poll = window.setInterval(() => { if (activeRef.current === selectedKey) loadMessages(selectedKey); }, 8000);
+    return () => { window.clearInterval(poll); supabase.removeChannel(channel); dmChannelRef.current = null; };
   }, [selectedKey]);
 
   // Realtime for private chats
@@ -253,6 +269,7 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
       const { error } = await supabase.from("private_messages").insert({ chat_id: id, sender_code: userCode, sender_name: userName, content, month_year: new Date().toISOString().slice(0, 7) });
       if (error) { fail("שגיאה בשליחת הודעה"); return false; }
       await supabase.from("private_chats").update({ last_message_at: new Date().toISOString() }).eq("id", id);
+      dmChannelRef.current?.send({ type: "broadcast", event: "new", payload: {} });
       loadChats();
     } else {
       const { error } = await rpc("group_send", { _code: userCode, _group: id, _content: content });
@@ -321,15 +338,19 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
     finally { setUploading(false); }
   };
 
-  const deleteMedia = async (messageId: string) => {
+  const deleteMessage = async (messageId: string, scope: DeleteScope) => {
     const key = activeRef.current;
     if (!key) return;
     try {
-      await media({ action: "delete", convo: key.slice(key.indexOf(":") + 1), messageId });
-      setMessages(prev => prev.filter(m => m.id !== messageId));
-      if (key.startsWith("group:")) groupChannelRef.current?.send({ type: "broadcast", event: "deleted", payload: { id: messageId } });
-      else dmChannelRef.current?.send({ type: "broadcast", event: "deleted", payload: { id: messageId } });
-      toast({ title: "המדיה נמחקה לכולם" });
+      await media({ action: "delete", convo: key.slice(key.indexOf(":") + 1), messageId, scope });
+      setMessages(prev => applyMessageDeletion(prev, messageId, scope));
+      const channel = key.startsWith("group:") ? groupChannelRef.current : dmChannelRef.current;
+      channel?.send({
+        type: "broadcast",
+        event: scope === "me" ? "hidden" : "deleted",
+        payload: scope === "me" ? { id: messageId, code: userCode } : { id: messageId },
+      });
+      toast({ title: scope === "me" ? "ההודעה נמחקה אצלך בלבד" : "ההודעה נמחקה אצל כולם" });
     } catch (e) { fail("לא ניתן למחוק את ההודעה", e as Error); }
   };
 
@@ -413,7 +434,8 @@ export const PrivateChats = ({ userCode, userName }: PrivateChatsProps) => {
       onSelect={key => { activeRef.current = key; setSelectedKey(key); }}
       onNewChat={() => { setShowNewChat(true); loadUsers(); }}
       onNewGroup={() => { setShowNewGroup(true); loadUsers(); }}
-      onDraft={setDraft} onSend={sendText} onSticker={sendSticker} onPhoto={sendFile} onVoice={sendVoice} onDeleteMedia={deleteMedia}
+      onDraft={setDraft} onSend={sendText} onSticker={sendSticker} onPhoto={sendFile} onVoice={sendVoice} onDeleteMessage={deleteMessage}
+      canDeleteAny={deleteAny}
       onSound={() => { const v = !soundEnabled; setSoundEnabled(v); localStorage.setItem(`chat-sound-${userCode}`, String(v)); }}
       onInfo={() => { if (currentGroup) { groupMembersLoad(currentGroup.group_id); loadUsers(); setShowInfo(true); } }}
       photoUrl={mediaUrl} voiceStates={voiceStates} onConsumeVoice={consumeVoice}

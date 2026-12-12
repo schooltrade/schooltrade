@@ -1,4 +1,7 @@
+export const DELETED_CONTENT = "[[deleted]]";
+
 export type ChatContent =
+  | { kind: "deleted" }
   | { kind: "text"; text: string }
   | { kind: "sticker"; id: string }
   | { kind: "image"; path: string; caption: string }
@@ -34,6 +37,7 @@ export function audioContent(path: string, seconds: number, once = false) {
 }
 
 export function parseChatContent(content: string): ChatContent {
+  if (content === DELETED_CONTENT) return { kind: "deleted" };
   const sticker = content.match(STICKER);
   if (sticker) return { kind: "sticker", id: sticker[1] };
   const image = content.match(IMAGE);
@@ -50,11 +54,12 @@ export const durationLabel = (s: number) => `${Math.floor(s / 60)}:${String(Math
 
 export function previewText(content: string) {
   const parsed = parseChatContent(content);
+  if (parsed.kind === "deleted") return "הודעה זו נמחקה";
   if (parsed.kind === "sticker") return "מדבקה";
   if (parsed.kind === "image") return parsed.caption ? `📷 ${parsed.caption}` : "📷 תמונה";
   if (parsed.kind === "video") return parsed.caption ? `🎬 ${parsed.caption}` : "🎬 סרטון";
   if (parsed.kind === "audio") return parsed.once ? `🎤 הודעה קולית להאזנה חד־פעמית (${durationLabel(parsed.seconds)})` : `🎤 הודעה קולית (${durationLabel(parsed.seconds)})`;
-  return parsed.text;
+  return parsed.kind === "text" ? parsed.text : "";
 }
 
 export function photoProblem(file: { type: string; size: number }): string | null {

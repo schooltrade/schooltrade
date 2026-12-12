@@ -121,6 +121,7 @@ export type Database = {
         Row: {
           content: string
           created_at: string
+          deleted_at: string | null
           group_id: string
           id: string
           sender_code: string
@@ -130,6 +131,7 @@ export type Database = {
         Insert: {
           content: string
           created_at?: string
+          deleted_at?: string | null
           group_id: string
           id?: string
           sender_code: string
@@ -138,6 +140,7 @@ export type Database = {
         Update: {
           content?: string
           created_at?: string
+          deleted_at?: string | null
           group_id?: string
           id?: string
           sender_code?: string
@@ -178,6 +181,31 @@ export type Database = {
           id?: string
           last_message_at?: string
           name?: string
+        }
+        Relationships: []
+      }
+      chat_message_hides: {
+        Row: {
+          conversation_id: string
+          created_at: string
+          id: string
+          message_id: string
+          user_code: string
+        }
+        ComputedFields: never
+        Insert: {
+          conversation_id: string
+          created_at?: string
+          id?: string
+          message_id: string
+          user_code: string
+        }
+        Update: {
+          conversation_id?: string
+          created_at?: string
+          id?: string
+          message_id?: string
+          user_code?: string
         }
         Relationships: []
       }
@@ -604,6 +632,7 @@ export type Database = {
           chat_id: string
           content: string
           created_at: string
+          deleted_at: string | null
           id: string
           month_year: string
           sender_code: string
@@ -614,6 +643,7 @@ export type Database = {
           chat_id: string
           content: string
           created_at?: string
+          deleted_at?: string | null
           id?: string
           month_year?: string
           sender_code: string
@@ -623,6 +653,7 @@ export type Database = {
           chat_id?: string
           content?: string
           created_at?: string
+          deleted_at?: string | null
           id?: string
           month_year?: string
           sender_code?: string
@@ -1092,6 +1123,10 @@ export type Database = {
       _shop_debit: {
         Args: { _amount: number; _code: string }
         Returns: undefined
+      }
+      chat_delete_for_everyone: {
+        Args: { _code: string; _convo: string; _message: string }
+        Returns: Json
       }
       check_rate_limit: {
         Args: {

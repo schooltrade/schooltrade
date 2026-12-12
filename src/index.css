@@ -775,6 +775,84 @@ All colors MUST be HSL.
   .recording-panel, .voice-preview-panel, .recording-bars i, .conversation-view, .bubble-deleting, .delete-flight, .delete-target { animation: none; }
 }
 
+/* Organized conversation lists, accessible message actions and restrained motion. */
+.chat-avatar {
+  border: 1px solid hsl(var(--foreground) / .08);
+  box-shadow: inset 0 1px hsl(var(--foreground) / .08), 0 3px 12px hsl(var(--background) / .22);
+}
+.conversation-filter {
+  flex: 1;
+  min-height: 30px;
+  border-radius: 999px;
+  padding: 3px 10px;
+  color: hsl(var(--muted-foreground));
+  font-size: 12px;
+  font-weight: 600;
+  transition: background-color 180ms ease, color 180ms ease, transform 120ms ease;
+}
+.conversation-filter[aria-selected="true"] { background: hsl(var(--secondary)); color: hsl(var(--foreground)); }
+.conversation-filter:active { transform: scale(.97); }
+.conversation-item { position: relative; animation: conversation-item-in 240ms ease-out both; }
+.conversation-item[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 16px;
+  bottom: 16px;
+  width: 3px;
+  border-radius: 999px;
+  background: hsl(var(--chat-accent));
+}
+.unread-pill { animation: unread-arrive 300ms cubic-bezier(.22,1,.36,1) both; }
+.message-row { position: relative; transition: margin 220ms ease, transform 220ms ease; }
+.message-action-trigger {
+  display: inline-grid;
+  width: 26px;
+  height: 26px;
+  margin: -5px -3px -5px 0;
+  place-items: center;
+  border-radius: 999px;
+  color: inherit;
+  opacity: .68;
+  transition: opacity 160ms ease, background-color 160ms ease, transform 120ms ease;
+}
+.message-action-trigger svg { width: 15px; height: 15px; }
+.message-action-trigger:hover, .message-action-trigger:focus-visible { background: hsl(var(--foreground) / .1); opacity: 1; }
+.message-action-trigger:active { transform: scale(.9); }
+.message-action-menu { transform-origin: top center; animation: message-menu-in 160ms cubic-bezier(.22,1,.36,1) both; }
+.message-action-menu[data-state="closed"] { animation: message-menu-out 120ms ease-in both; }
+.message-meta { min-height: 20px; }
+.bubble-deleted { background: hsl(var(--muted) / .72); color: hsl(var(--muted-foreground)); box-shadow: none; }
+.bubble-deleted::before { display: none; }
+.chat-media-layout { overflow: hidden; border-radius: .4rem; }
+.chat-media-layout img, .video-message { transition: transform 240ms ease, opacity 200ms ease; }
+.chat-day-divider { animation: day-divider-in 240ms ease-out both; }
+.voice-waveform {
+  display: flex;
+  height: 22px;
+  align-items: center;
+  gap: 2px;
+  padding-inline: 3px;
+  color: hsl(var(--chat-accent));
+  opacity: .68;
+}
+.voice-waveform i { display: block; width: 2px; max-height: 20px; border-radius: 2px; background: currentColor; transform-origin: center; }
+.voice-waveform.is-playing i { animation: voice-wave 700ms ease-in-out infinite alternate; }
+@keyframes conversation-item-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes unread-arrive { 0% { opacity: 0; transform: scale(.6); } 70% { transform: scale(1.12); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes message-menu-in { from { opacity: 0; transform: translateY(-4px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes message-menu-out { to { opacity: 0; transform: translateY(-3px) scale(.98); } }
+@keyframes day-divider-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@keyframes voice-wave { from { transform: scaleY(.55); opacity: .55; } to { transform: scaleY(1); opacity: 1; } }
+@media (hover: hover) {
+  .message-action-trigger { opacity: 0; }
+  .message-row:hover .message-action-trigger, .message-action-trigger:focus-visible, .message-action-trigger[aria-expanded="true"] { opacity: .8; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .conversation-item, .unread-pill, .message-action-menu, .chat-day-divider, .voice-waveform.is-playing i { animation: none; }
+  .message-row, .conversation-filter, .message-action-trigger, .chat-media-layout img, .video-message { transition: none; }
+}
+
 /* Christmas event: midnight winter glass, warm metal, ice and pine. */
 :root {
   --christmas-night: 220 58% 8%;
