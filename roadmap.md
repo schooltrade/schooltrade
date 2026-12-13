@@ -1,5 +1,11 @@
 # Schooltrade major update
 
+## December 13 selected security fixes
+- [ ] Secure selected account, school-entry, premium, marketplace, game-score and currency operations without deleting existing data.
+- [ ] Bind selected group, shop, streak and chat-media operations to verified callers; tighten only the listed permissive policies.
+- [ ] Validate selected AI and MCP entry points and bind the selected storage policy to its owner.
+- [ ] Test authorized and rejected cross-account requests, run focused regressions, update only the selected findings and report any identity-migration dependency.
+
 ## December 13 Crypto loading scope
 - [x] Reproduce and identify the exact infinite-loading cause across authentication, cloud loading and initialization effects.
 - [x] Make required loading bounded and recoverable without resetting or overwriting existing exact-precision progress; keep optional services non-blocking.

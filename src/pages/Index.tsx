@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { getSchoolAccessToken, hasSchoolAccessToken } from "@/lib/schoolAccess";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useTemporaryLogo } from "@/hooks/useTemporaryLogo";
@@ -38,8 +39,6 @@ import { BookOpen, Check, ShieldCheck, HelpCircle } from "lucide-react";
 
 import { playSound } from "@/lib/sounds";
 
-const PREMIUM_USERS = ["161221063", "752025692", "426671703" , "670194978"];
-
 type ViewType = "login" | "register" | "posts" | "create" | "admin" | "security" | "halloween" | "christmas" | "premiumClub" | "limitedChat" | "games" | "keif" | "schoolNews" | "books" | "shop" | "bot";
 
 const Index = () => {
@@ -47,7 +46,7 @@ const Index = () => {
   const [view, setView] = useState<ViewType>("login");
   const [mounted, setMounted] = useState(false);
   const [dbPremium, setDbPremium] = useState(false);
-  const [schoolVerified, setSchoolVerified] = useState(() => sessionStorage.getItem("schoolVerified") === "true");
+  const [schoolVerified, setSchoolVerified] = useState(() => hasSchoolAccessToken());
   const { isHalloweenActive } = useHalloween();
   const { isChristmasActive, isChristmasBackgroundOnly } = useChristmas();
   const { toast } = useToast();
@@ -68,45 +67,16 @@ const Index = () => {
     }, 100);
   }, []);
 
-  const AUTO_PREMIUM_CODES: Record<string, number | "permanent"> = {
-    "259406986": 14,
-    "779973275": 7,
-    "257313100": 7,
-    "541285226": "permanent",
-  };
-
   const checkDbPremium = async (userCode: string) => {
     try {
-      // Run expiration check
-      await supabase.rpc("expire_old_subscriptions");
-
-      // Auto-activate premium if user code matches
-      const autoDuration = AUTO_PREMIUM_CODES[userCode];
-      if (autoDuration) {
-        const { data: userData } = await supabase.from("users").select("is_premium").eq("code", userCode).single();
-        if (!userData?.is_premium) {
-          if (autoDuration === "permanent") {
-            await supabase.from("users").update({ is_premium: true }).eq("code", userCode);
-          } else {
-            const expiresAt = new Date();
-            expiresAt.setDate(expiresAt.getDate() + autoDuration);
-            await supabase.from("users").update({ is_premium: true }).eq("code", userCode);
-            await supabase.from("subscriptions").insert({
-              user_code: userCode,
-              expires_at: expiresAt.toISOString(),
-              payment_provider: "auto_code",
-              transaction_id: userCode,
-              status: "active",
-            });
-          }
-        }
-      }
-
-      // Check is_premium from DB
-      const { data } = await supabase.from("users").select("is_premium").eq("code", userCode).single();
-      setDbPremium(data?.is_premium || false);
+      const { data, error } = await supabase.functions.invoke("school-access", {
+        body: { action: "premiumStatus", userCode, schoolToken: getSchoolAccessToken() },
+      });
+      if (error) throw error;
+      setDbPremium(data?.isPremium === true);
     } catch (e) {
       console.error("Error checking premium:", e);
+      setDbPremium(false);
     }
   };
 
@@ -156,7 +126,7 @@ const Index = () => {
   };
 
   const isAdmin = user?.code === "admin" || user?.code === "michaelrodov" || user?.role === "admin";
-  const isPremiumUser = PREMIUM_USERS.includes(user?.code || "") || dbPremium;
+  const isPremiumUser = dbPremium;
 
   const getBackgroundClass = () => {
     if (isHalloweenActive) return 'bg-gradient-to-br from-orange-950 via-purple-950 to-black';

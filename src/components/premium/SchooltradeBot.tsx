@@ -6,6 +6,7 @@ import { playPremiumSound } from "@/lib/premiumSounds";
 import { playSound } from "@/lib/sounds";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { schoolAccessHeaders } from "@/lib/schoolAccess";
 
 interface Msg {
   role: "user" | "assistant";
@@ -143,6 +144,7 @@ export const SchooltradeBot = () => {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
+          ...schoolAccessHeaders(),
         },
         body: JSON.stringify({ mode: "generate_image", prompt }),
       });
@@ -295,6 +297,7 @@ export const SchooltradeBot = () => {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
+          ...schoolAccessHeaders(),
         },
         body: JSON.stringify({ messages: apiMessages }),
       });

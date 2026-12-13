@@ -1,9 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { requireSchoolPass, schoolAccessHeaders } from "../_shared/schoolAccess.ts";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
-};
+const corsHeaders = schoolAccessHeaders;
 
 const SYSTEM_PROMPT = `אתה schooltrade bot (beta), עוזר חכם, מתקדם ובטוח לתלמידים באתר Schooltrade.
 
@@ -132,10 +130,17 @@ serve(async (req) => {
 
   try {
     const body = await req.json();
+    const { valid } = await requireSchoolPass(req, body);
+    if (!valid) {
+      return new Response(JSON.stringify({ error: "יש לאמת את קוד בית הספר לפני שימוש בעוזר" }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
     const { mode } = body;
     const messages = Array.isArray(body.messages)
       ? body.messages
-          .filter((m: any) => m && (m.role === "user" || m.role === "assistant"))
+          .filter((m: any) => m && m.role === "user")
           .slice(-40)
           .map((m: any) => ({ role: m.role, content: m.content }))
       : body.messages;
