@@ -1,13 +1,12 @@
 import { supabase } from "@/integrations/supabase/client";
 import { withCryptoTimeout } from "@/lib/cryptoLoading";
 
-export type CloudLegacyStatus = "none" | "pending" | "approved" | "rejected";
+export type CryptoCloudStatus = "loading" | "ready" | "error" | "local";
 export type CryptoCloudAction = "buy" | "sell" | "create" | "tick" | "reset";
 
 export interface CryptoCloudResponse<T> {
   state: T;
   revision: number;
-  legacyStatus: CloudLegacyStatus;
   balance: string;
   conflict?: boolean;
   result?: {
@@ -55,15 +54,17 @@ const invoke = async <T>(body: Record<string, unknown>): Promise<CryptoCloudResp
   }
 };
 
-export const loadCryptoCloud = <T>(legacyState?: unknown, legacyEventData?: unknown, legacyStatePresent = false) =>
-  invoke<T>({ operation: "load", legacyState, legacyEventData, legacyStatePresent });
+// Identity is the signed-in Schooltrade account code; the backend maps it to the account's user ID.
+export const loadCryptoCloud = <T>(code: string) => invoke<T>({ operation: "load", code });
 
 export const applyCryptoCloudAction = <T>(
+  code: string,
   action: CryptoCloudAction,
   payload: Record<string, unknown>,
   expectedRevision: number,
 ) => invoke<T>({
   operation: "action",
+  code,
   action,
   payload,
   expectedRevision,
