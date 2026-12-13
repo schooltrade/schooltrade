@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { withCryptoTimeout } from "@/lib/cryptoLoading";
 
 export type CloudLegacyStatus = "none" | "pending" | "approved" | "rejected";
 export type CryptoCloudAction = "buy" | "sell" | "create" | "tick" | "reset";
@@ -37,16 +38,25 @@ const readInvokeError = async (error: unknown): Promise<Error> => {
 };
 
 const invoke = async <T>(body: Record<string, unknown>): Promise<CryptoCloudResponse<T>> => {
-  const { data, error } = await supabase.functions.invoke("crypto-game", { body });
-  if (error) throw await readInvokeError(error);
-  if (!data || typeof data !== "object" || !("state" in data)) {
-    throw new Error("Invalid Crypto cloud response");
+  try {
+    const { data, error } = await withCryptoTimeout((signal) =>
+      supabase.functions.invoke("crypto-game", { body, signal })
+    );
+    if (error) throw await readInvokeError(error);
+    if (!data || typeof data !== "object" || !("state" in data)) {
+      throw new Error("Invalid Crypto cloud response");
+    }
+    return data as CryptoCloudResponse<T>;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new Error("החיבור לשמירת הקריפטו לקח יותר מדי זמן. נסה שוב.");
+    }
+    throw error;
   }
-  return data as CryptoCloudResponse<T>;
 };
 
-export const loadCryptoCloud = <T>(legacyState?: unknown, legacyEventData?: unknown) =>
-  invoke<T>({ operation: "load", legacyState, legacyEventData });
+export const loadCryptoCloud = <T>(legacyState?: unknown, legacyEventData?: unknown, legacyStatePresent = false) =>
+  invoke<T>({ operation: "load", legacyState, legacyEventData, legacyStatePresent });
 
 export const applyCryptoCloudAction = <T>(
   action: CryptoCloudAction,

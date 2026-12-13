@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
@@ -8,40 +8,24 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { Cloud, CloudOff, Loader2, LockKeyhole, LogOut, Mail, ShieldCheck } from "lucide-react";
 import type { CloudLegacyStatus } from "@/lib/cryptoCloud";
+import { withCryptoTimeout } from "@/lib/cryptoLoading";
 
 export type CryptoCloudStatus = "local" | "loading" | "ready" | "pending" | "rejected" | "error";
 
 interface CryptoAccountProps {
-  onSessionChange: (session: Session | null) => void;
+  session: Session | null;
+  authError: string | null;
   cloudStatus: CryptoCloudStatus;
   legacyStatus: CloudLegacyStatus | null;
 }
 
-export const CryptoAccount = ({ onSessionChange, cloudStatus, legacyStatus }: CryptoAccountProps) => {
-  const [session, setSession] = useState<Session | null>(null);
+export const CryptoAccount = ({ session, authError, cloudStatus, legacyStatus }: CryptoAccountProps) => {
   const [mode, setMode] = useState<"sign-in" | "sign-up">("sign-in");
   const [showForm, setShowForm] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
-
-  useEffect(() => {
-    let mounted = true;
-    void supabase.auth.getSession().then(({ data }) => {
-      if (!mounted) return;
-      setSession(data.session);
-      onSessionChange(data.session);
-    });
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession);
-      onSessionChange(nextSession);
-    });
-    return () => {
-      mounted = false;
-      listener.subscription.unsubscribe();
-    };
-  }, [onSessionChange]);
 
   const submit = async () => {
     if (!email.trim() || password.length < 8) {
@@ -51,17 +35,17 @@ export const CryptoAccount = ({ onSessionChange, cloudStatus, legacyStatus }: Cr
     setBusy(true);
     try {
       if (mode === "sign-up") {
-        const { data, error } = await supabase.auth.signUp({
+        const { data, error } = await withCryptoTimeout(() => supabase.auth.signUp({
           email: email.trim(),
           password,
           options: { emailRedirectTo: window.location.origin },
-        });
+        }));
         if (error) throw error;
         if (!data.session) {
           toast({ title: "נשלח קישור אימות", description: "אשר את האימייל כדי להפעיל שמירת ענן מאובטחת." });
         }
       } else {
-        const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        const { error } = await withCryptoTimeout(() => supabase.auth.signInWithPassword({ email: email.trim(), password }));
         if (error) throw error;
         toast({ title: "חשבון הקריפטו חובר", description: "ההתקדמות תיטען ותישמר בחשבון שלך." });
       }
@@ -72,6 +56,18 @@ export const CryptoAccount = ({ onSessionChange, cloudStatus, legacyStatus }: Cr
         description: error instanceof Error ? error.message : "נסה שוב",
         variant: "destructive",
       });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signOut = async () => {
+    setBusy(true);
+    try {
+      const { error } = await withCryptoTimeout(() => supabase.auth.signOut());
+      if (error) throw error;
+    } catch (error) {
+      toast({ title: "ההתנתקות לא הושלמה", description: error instanceof Error ? error.message : "נסה שוב", variant: "destructive" });
     } finally {
       setBusy(false);
     }
@@ -102,7 +98,7 @@ export const CryptoAccount = ({ onSessionChange, cloudStatus, legacyStatus }: Cr
             </p>
           </div>
         </div>
-        <Button variant="outline" size="sm" className="shrink-0 gap-2" onClick={() => void supabase.auth.signOut()}>
+        <Button variant="outline" size="sm" className="shrink-0 gap-2" disabled={busy} onClick={() => void signOut()}>
           <LogOut className="h-4 w-4" /> התנתק מחשבון הקריפטו
         </Button>
       </Card>
@@ -119,6 +115,7 @@ export const CryptoAccount = ({ onSessionChange, cloudStatus, legacyStatus }: Cr
           <div>
             <strong className="text-sm">התקדמות מקומית בלבד</strong>
             <p className="mt-1 text-xs text-muted-foreground">התחבר לחשבון קריפטו מאובטח כדי לשמור ולסנכרן בין מכשירים.</p>
+          {authError && <p className="mt-1 text-xs text-destructive" role="alert">{authError} המשחק נפתח עם השמירה המקומית.</p>}
           </div>
         </div>
         <Button variant="outline" size="sm" className="gap-2" onClick={() => setShowForm((value) => !value)}>

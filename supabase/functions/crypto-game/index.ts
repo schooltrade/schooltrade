@@ -12,11 +12,12 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
   headers: { ...corsHeaders, "Content-Type": "application/json" },
 });
 
-const responseFor = (row: { game_state: GameState; revision: number; legacy_status: string; balance: string | number }) => ({
+const responseFor = (row: { game_state: GameState; revision: number; legacy_status: string }) => ({
   state: row.game_state,
-  revision: row.revision,
+  revision: Number(row.revision),
   legacyStatus: row.legacy_status,
-  balance: String(row.balance),
+  // PostgREST parses numeric columns as JS numbers; the JSON save retains the exact decimal string.
+  balance: String(row.game_state.balance),
 });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -45,7 +46,7 @@ serve(async (request) => {
       if (error) throw error;
 
       if (!row) {
-        const hasLegacy = body.legacyState && typeof body.legacyState === "object" && !Array.isArray(body.legacyState);
+        const hasLegacy = body.legacyStatePresent === true || (body.legacyState && typeof body.legacyState === "object" && !Array.isArray(body.legacyState));
         const state = hasLegacy
           ? sanitizeGameState(body.legacyState, body.legacyEventData)
           : createInitialGameState();
@@ -55,7 +56,7 @@ serve(async (request) => {
           balance: state.balance,
           game_state: state,
           legacy_status: legacyStatus,
-          legacy_state: hasLegacy ? body.legacyState : null,
+          legacy_state: hasLegacy ? (body.legacyState ?? { unreadable: true }) : null,
           imported_at: hasLegacy ? new Date().toISOString() : null,
         });
         if (insertError && insertError.code !== "23505") throw insertError;

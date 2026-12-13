@@ -1,5 +1,10 @@
 # Schooltrade major update
 
+## December 13 Crypto loading scope
+- [x] Reproduce and identify the exact infinite-loading cause across authentication, cloud loading and initialization effects.
+- [x] Make required loading bounded and recoverable without resetting or overwriting existing exact-precision progress; keep optional services non-blocking.
+- [x] Test fresh/existing sessions, slow and failed requests, refresh/reopen cleanup and saves; 53 tests plus two-account desktop/mobile browser checks passed. Physical devices and real player accounts were not used.
+
 ## December 12 chat stability fixes
 - [x] Remove full-history polling and keep players, scroll and composer stable during realtime updates.
 - [x] Reserve listen-once playback per recipient, consume only after completion, synchronize status and test separate accounts; 41 tests plus live two-account/device/group/network/recording checks passed. Physical devices remain untested.
