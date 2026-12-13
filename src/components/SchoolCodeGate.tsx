@@ -6,7 +6,6 @@ import { ArrowLeft, LockKeyhole, ShieldCheck } from "lucide-react";
 import schoolAccessCard from "@/assets/school-access-card.png";
 
 import { supabase } from "@/integrations/supabase/client";
-import { setSchoolAccessToken } from "@/lib/schoolAccess";
 
 interface SchoolCodeGateProps {
   onVerified: () => void;
@@ -31,19 +30,22 @@ export const SchoolCodeGate = ({ onVerified }: SchoolCodeGateProps) => {
 
     if (checking) return;
     setChecking(true);
-    // The server verifies the school credential and issues an expiring community pass.
-    const { data, error: verificationError } = await supabase.functions.invoke("school-access", {
-      body: { action: "verify", code: trimmed },
-    });
+    // Verification happens on the server; the real code never reaches the browser.
+    const { data: found, error: rpcError } = await supabase.rpc("verify_school_code", { _code: trimmed });
     setChecking(false);
-    if (verificationError || !data?.token) {
-      setError(data?.error || "קוד בית הספר שגוי או שאימתו נכשל. נסה שוב.");
+    if (rpcError) {
+      setError("שגיאת חיבור. נסה שוב.");
+      triggerShake();
+      return;
+    }
+    if (!found) {
+      setError("קוד בית הספר שגוי. נסה שוב.");
       triggerShake();
       return;
     }
 
     setError("");
-    setSchoolAccessToken(data.token);
+    sessionStorage.setItem("schoolVerified", "true");
     onVerified();
   };
 

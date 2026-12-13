@@ -1,12 +1,5 @@
 # Schooltrade major update
 
-## December 13 selected security fixes
-- [x] Require expiring server-verified school passes for registration and AI; reject fabricated assistant/system history. Reject direct account registration, premium updates, subscription inserts and public maintenance calls. 58 tests and browser/endpoint checks passed.
-- [ ] Deploy the removal of public marketplace MCP tools (code and manifest checked; deployment waits for publishing).
-- [ ] Secure remaining account, group, shop, streak, marketplace, book, avatar and storage ownership paths (waiting for approval of secure personal sign-in and trusted recovery for existing exposed account codes; do not bind by code possession).
-- [ ] Validate game scores and currency from authoritative gameplay rather than local balances (requires agreement on migrating local gameplay/reward submission).
-- [ ] Restore secure membership activation and unattended expiry through a trusted account workflow; existing membership records are preserved. No hourly scheduler was installed.
-
 ## December 13 Crypto loading scope
 - [x] Reproduce and identify the exact infinite-loading cause across authentication, cloud loading and initialization effects.
 - [x] Make required loading bounded and recoverable without resetting or overwriting existing exact-precision progress; keep optional services non-blocking.

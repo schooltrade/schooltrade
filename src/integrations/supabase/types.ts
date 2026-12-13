@@ -778,28 +778,6 @@ export type Database = {
         }
         Relationships: []
       }
-      school_passes: {
-        Row: {
-          created_at: string
-          expires_at: string
-          id: string
-          token_hash: string
-        }
-        ComputedFields: never
-        Insert: {
-          created_at?: string
-          expires_at?: string
-          id?: string
-          token_hash: string
-        }
-        Update: {
-          created_at?: string
-          expires_at?: string
-          id?: string
-          token_hash?: string
-        }
-        Relationships: []
-      }
       security_logs: {
         Row: {
           created_at: string | null

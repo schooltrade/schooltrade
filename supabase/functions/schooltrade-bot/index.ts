@@ -1,15 +1,9 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { requireSchoolPass, schoolAccessHeaders } from "../_shared/schoolAccess.ts";
-import { userOnlyMessages } from "../_shared/accessPolicy.ts";
-import { z } from "npm:zod@4";
 
-const corsHeaders = schoolAccessHeaders;
-const requestSchema = z.object({
-  mode: z.enum(["generate_image"]).optional(),
-  prompt: z.string().min(1).max(600).optional(),
-  messages: z.array(z.unknown()).optional(),
-  schoolToken: z.string().max(43).optional(),
-});
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
+};
 
 const SYSTEM_PROMPT = `אתה schooltrade bot (beta), עוזר חכם, מתקדם ובטוח לתלמידים באתר Schooltrade.
 
@@ -137,20 +131,14 @@ serve(async (req) => {
   }
 
   try {
-    const parsed = requestSchema.safeParse(await req.json());
-    if (!parsed.success) return new Response(JSON.stringify({ error: "בקשה לא תקינה", fields: parsed.error.flatten().fieldErrors }), {
-      status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-    const body = parsed.data;
-    const { valid } = await requireSchoolPass(req, body);
-    if (!valid) {
-      return new Response(JSON.stringify({ error: "יש לאמת את קוד בית הספר לפני שימוש בעוזר" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    const body = await req.json();
     const { mode } = body;
-    const messages = userOnlyMessages(body.messages);
+    const messages = Array.isArray(body.messages)
+      ? body.messages
+          .filter((m: any) => m && (m.role === "user" || m.role === "assistant"))
+          .slice(-40)
+          .map((m: any) => ({ role: m.role, content: m.content }))
+      : body.messages;
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
     if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured");
 
