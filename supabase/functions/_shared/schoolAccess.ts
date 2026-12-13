@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.76.1";
+import { SCHOOL_PASS_PATTERN, schoolPassIsCurrent } from "./accessPolicy.ts";
 
 export const schoolAccessHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -15,10 +16,10 @@ export async function hashToken(token: string): Promise<string> {
 }
 
 export async function hasValidSchoolPass(db: ReturnType<typeof serviceClient>, token: string): Promise<boolean> {
-  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return false;
+  if (!SCHOOL_PASS_PATTERN.test(token)) return false;
   const tokenHash = await hashToken(token);
-  const { data, error } = await db.from("school_passes").select("id").eq("token_hash", tokenHash).gt("expires_at", new Date().toISOString()).maybeSingle();
-  return !error && !!data;
+  const { data, error } = await db.from("school_passes").select("expires_at").eq("token_hash", tokenHash).maybeSingle();
+  return !error && !!data && schoolPassIsCurrent(data.expires_at, Date.now());
 }
 
 export async function requireSchoolPass(req: Request, body?: Record<string, unknown>) {

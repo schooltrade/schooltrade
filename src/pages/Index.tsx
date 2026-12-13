@@ -68,6 +68,7 @@ const Index = () => {
   }, []);
 
   const checkDbPremium = async (userCode: string) => {
+    if (!hasSchoolAccessToken()) { setDbPremium(false); return; }
     try {
       const { data, error } = await supabase.functions.invoke("school-access", {
         body: { action: "premiumStatus", userCode, schoolToken: getSchoolAccessToken() },
@@ -79,6 +80,10 @@ const Index = () => {
       setDbPremium(false);
     }
   };
+
+  useEffect(() => {
+    if (schoolVerified && user?.code) void checkDbPremium(user.code);
+  }, [schoolVerified, user?.code]);
 
   useEffect(() => {
     const savedCode = sessionStorage.getItem("userCode");
@@ -207,7 +212,7 @@ const Index = () => {
       </header>
 
       <main className={`container mx-auto min-w-0 max-w-full px-4 py-8 ${isChristmasActive ? 'mt-10' : ''}`}>
-        {!user ? (
+        {!user || !schoolVerified ? (
           !schoolVerified ? (
             <div data-tour="school-gate"><SchoolCodeGate onVerified={() => setSchoolVerified(true)} /></div>
           ) : (
